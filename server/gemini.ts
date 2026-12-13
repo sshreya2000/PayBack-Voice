@@ -15,6 +15,10 @@ export interface GeminiClientSelection {
   audioModel: string;
 }
 
+export function defaultVertexModelForLocation(location: string): string {
+  return location.trim().toLowerCase() === 'global' ? 'gemini-3.8-flash' : 'gemini-3.5-flash';
+}
+
 export function resolveGeminiClientConfig(
   env: Record<string, string | undefined> = process.env,
 ): {
@@ -38,7 +42,8 @@ export function resolveGeminiClientConfig(
         'Vertex AI requires GOOGLE_CLOUD_PROJECT (or VERTEX_PROJECT_ID) to be configured.',
       );
     }
-    const defaultModel = (env.VERTEX_GEMINI_MODEL || env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+    const regionalDefault = defaultVertexModelForLocation(location);
+    const defaultModel = (env.VERTEX_GEMINI_MODEL || regionalDefault).trim();
     const audioModel = (env.VERTEX_AUDIO_MODEL || defaultModel).trim();
     return {
       mode: 'vertexai',
@@ -55,12 +60,13 @@ export function resolveGeminiClientConfig(
       'Gemini AI is not configured. Set GOOGLE_CLOUD_PROJECT for Vertex AI (ADC) or provide GEMINI_API_KEY.',
     );
   }
-  const defaultModel = (env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+  const defaultModel = (env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
+  const audioModel = (env.GEMINI_AUDIO_MODEL || defaultModel).trim();
   return {
     mode: 'developer-api',
     apiKey,
     defaultModel,
-    audioModel: 'gemini-3.5-transcribe',
+    audioModel,
   };
 }
 
@@ -100,6 +106,9 @@ export function getClient(
 
 export function supportsThinkingLevel(model: string): boolean {
   const lower = model.toLowerCase();
+  if (lower.includes('transcribe') || lower.includes('live') || lower.includes('tts')) {
+    return false;
+  }
   return lower.includes('gemini-3') || lower.includes('gemini-4');
 }
 
@@ -148,11 +157,16 @@ async function generateContentWithFallback(
     preferredModels?: string[];
   },
 ) {
+  const vertexFallbacks =
+    selection.location?.toLowerCase() === 'global'
+      ? ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']
+      : ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+
   const candidates = Array.from(
     new Set(
       (selection.mode === 'vertexai'
-        ? [...(params.preferredModels ?? []), selection.defaultModel, 'gemini-2.5-flash', 'gemini-2.0-flash']
-        : [...(params.preferredModels ?? []), selection.defaultModel, 'gemini-4-hydrogen', 'gemini-2.5-flash']
+        ? [...(params.preferredModels ?? []), selection.defaultModel, ...vertexFallbacks]
+        : [...(params.preferredModels ?? []), selection.defaultModel, 'gemini-3.5-flash', 'gemini-3.5-flash-lite']
       ).filter(Boolean),
     ),
   );
@@ -204,7 +218,10 @@ export async function transcribeAudioNote(
   try {
     const response = await generateContentWithFallback(selection, {
       preferredModels: [selection.audioModel, selection.defaultModel],
-      contents: { parts: promptParts },
+      contents: [{ role: 'user', parts: promptParts }],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
     });
     return (response.text ?? '').trim();
   } catch (err: unknown) {

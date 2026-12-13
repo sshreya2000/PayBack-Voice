@@ -13,6 +13,7 @@ export interface ProviderConfig {
   vertexAiEnabled: boolean;
   vertexLocation: string;
   vertexModel: string;
+  vertexAudioModel: string;
   gcsBucketName: string;
   localStorageDir: string;
   merchantUpiId: string;
@@ -131,7 +132,9 @@ export function validateProviderConfig(
   const ollamaModel = (env.OLLAMA_MODEL || 'llama3.2').trim();
   const vertexProjectId = (env.VERTEX_PROJECT_ID || gcpProjectId).trim();
   const vertexLocation = (env.VERTEX_LOCATION || env.GOOGLE_CLOUD_LOCATION || 'asia-south1').trim();
-  const vertexModel = (env.VERTEX_GEMINI_MODEL || env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const regionalDefaultModel = vertexLocation.toLowerCase() === 'global' ? 'gemini-3.8-flash' : 'gemini-3.5-flash';
+  const vertexModel = (env.VERTEX_GEMINI_MODEL || regionalDefaultModel).trim();
+  const vertexAudioModel = (env.VERTEX_AUDIO_MODEL || vertexModel).trim();
   const rawVertexFlag = env.VERTEX_AI_ENABLED?.trim().toLowerCase();
   const hasRealProject = Boolean(vertexProjectId && vertexProjectId !== 'your-gcp-project-id');
   const vertexAiEnabled =
@@ -193,6 +196,7 @@ export function validateProviderConfig(
     vertexAiEnabled,
     vertexLocation,
     vertexModel,
+    vertexAudioModel,
     gcsBucketName,
     localStorageDir: (env.LOCAL_STORAGE_DIR || '.local_storage').trim(),
     merchantUpiId,

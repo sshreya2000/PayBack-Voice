@@ -337,6 +337,7 @@ async function startServer() {
         aiMode: providers.config.vertexAiEnabled ? 'vertexai' : providers.config.aiProvider === 'ollama' ? 'ollama' : 'gemini-api',
         vertexLocation: providers.config.vertexAiEnabled ? providers.config.vertexLocation : undefined,
         vertexModel: providers.config.vertexAiEnabled ? providers.config.vertexModel : undefined,
+        vertexAudioModel: providers.config.vertexAiEnabled ? providers.config.vertexAudioModel : undefined,
         payment: providers.payment.providerName,
         notification: providers.notification.providerName,
         storage: providers.storage.providerName,

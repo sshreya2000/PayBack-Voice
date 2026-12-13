@@ -4,7 +4,7 @@
 
 - **Live Preview Full-Stack App (Port 3000)**:
   - React 19 + TypeScript + Vite + Tailwind CSS v4 + Recharts
-  - Express API (`/server.ts`) enforcing Firebase ID token verification (`firebase-admin/auth`), async Gemini voice transcription (`gemini-3.5-transcribe`), structured JSON extraction (`gemini-4-hydrogen`), HMAC-SHA256 webhook verification with idempotency, and guarded Gemini tool-calling assistant.
+  - Express API (`/server.ts`) enforcing Firebase ID token verification (`firebase-admin/auth`), async Vertex AI Gemini voice transcription & structured JSON extraction (`gemini-3.5-flash` in `asia-south1`, or `gemini-3.8-flash` in `global`), HMAC-SHA256 webhook verification with idempotency, and guarded Gemini tool-calling assistant.
   - Hardened Firestore database with multi-tenant `/merchants/{merchantId}` isolation, optimistic locking (`version + 1`), terminal deal state locks, and immutable `auditLogs` & `payments` ledgers.
 
 - **Monorepo Reference Services**:

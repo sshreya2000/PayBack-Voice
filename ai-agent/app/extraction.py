@@ -51,7 +51,7 @@ def extract_deal(transcript: str, language_hint: str = "") -> dict:
     # A context manager prevents the prematurely closed Gemini client issue.
     with genai.Client(api_key=api_key) as client:
         response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
             contents=prompt,
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
         )
