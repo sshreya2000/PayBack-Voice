@@ -461,6 +461,7 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
 
     if (!response.ok) {
       const errText = await response.text();
+      const isExpiredAuth = response.status === 401 || errText.includes('"code":190') || errText.includes('OAuthException');
       return {
         providerName: 'WHATSAPP_CLOUD',
         providerMode: 'LIVE',
@@ -469,7 +470,9 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
         providerMessageId: '',
         externallySent: false,
         actionUrl: fallbackActionUrl,
-        note: `WhatsApp Cloud API error (${response.status}): ${errText.slice(0, 200)}`,
+        note: isExpiredAuth
+          ? 'Meta WhatsApp access token expired or invalid (401 OAuthException). Generate a new token in Meta App Dashboard → WhatsApp → API Setup and update WHATSAPP_ACCESS_TOKEN.'
+          : `WhatsApp Cloud API error (${response.status}): ${errText.slice(0, 200)}`,
       };
     }
 

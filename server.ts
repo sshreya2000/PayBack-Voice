@@ -777,11 +777,18 @@ async function startServer() {
   app.post('/api/v1/reminders/run-due', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const ignoreQuietHours = Boolean(req.body?.ignoreQuietHours);
+      const ignoreScheduledDate = Boolean(req.body?.ignoreScheduledDate);
+      const reminderId =
+        typeof req.body?.reminderId === 'string' && req.body.reminderId.trim()
+          ? req.body.reminderId.trim()
+          : undefined;
       const summary = await runDueRemindersTick({
         store: schedulerStore,
         notificationProvider: providers.notification,
         merchantId: req.user!.uid,
+        reminderId,
         ignoreQuietHours,
+        ignoreScheduledDate,
       });
       res.json({ status: 'OK', ...summary });
     } catch (err: unknown) {
@@ -1006,6 +1013,33 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`PayBack Voice server listening on http://0.0.0.0:${port}`);
   });
+
+  // Autonomous background reminder dispatcher (checks due reminders periodically without manual clicks)
+  const autoReminderIntervalMs = Number(process.env.AUTO_REMINDER_INTERVAL_MS ?? '60000');
+  if (Number.isFinite(autoReminderIntervalMs) && autoReminderIntervalMs > 0) {
+    let autoTickRunning = false;
+    setInterval(() => {
+      if (autoTickRunning) return;
+      autoTickRunning = true;
+      void runDueRemindersTick({
+        store: schedulerStore,
+        notificationProvider: providers.notification,
+      })
+        .then((summary) => {
+          if (summary.dispatched > 0 || summary.failed > 0 || summary.skippedSettled > 0) {
+            console.log(
+              `[PayBack Voice] Auto-reminder tick -> dispatched=${summary.dispatched}, failed=${summary.failed}, skippedSettled=${summary.skippedSettled}, deferredQuietHours=${summary.deferredQuietHours}`,
+            );
+          }
+        })
+        .catch((err) => {
+          console.error('[PayBack Voice] Auto-reminder tick failed:', err);
+        })
+        .finally(() => {
+          autoTickRunning = false;
+        });
+    }, Math.max(10_000, autoReminderIntervalMs));
+  }
 }
 
 startServer().catch((err) => {

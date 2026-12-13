@@ -42,7 +42,7 @@ const TEMPLATES = [
 ];
 
 export const RemindersView: React.FC = () => {
-  const { merchant, deals, customers, reminders, showToast } = useMerchant();
+  const { merchant, deals, customers, payments, reminders, showToast } = useMerchant();
 
   const eligibleDeals = useMemo(
     () =>
@@ -59,6 +59,7 @@ export const RemindersView: React.FC = () => {
   const [scheduledFor, setScheduledFor] = useState(() => new Date().toISOString().slice(0, 10));
   const [customMessage, setCustomMessage] = useState('');
   const [creating, setCreating] = useState(false);
+  const [sendingId, setSendingId] = useState<string | null>(null);
   const [runningTick, setRunningTick] = useState(false);
   const [buyerInput, setBuyerInput] = useState('');
   const [negotiating, setNegotiating] = useState(false);
@@ -71,23 +72,62 @@ export const RemindersView: React.FC = () => {
 
   const chosenDeal = eligibleDeals.find((d) => d.id === dealId) || eligibleDeals[0] || null;
   const chosenTemplate = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
+  const activePaymentLink = chosenDeal
+    ? payments.find(
+        (p) =>
+          p.dealId === chosenDeal.id &&
+          ['LINK_CREATED', 'PENDING'].includes(p.status) &&
+          p.paymentLinkUrl.startsWith('http'),
+      )
+    : undefined;
 
-  const generatedPreview = chosenDeal
-    ? customMessage.trim() ||
-      chosenTemplate.build(
+  const baseGeneratedPreview = chosenDeal
+    ? chosenTemplate.build(
         chosenDeal.customerName,
         chosenDeal.productName,
         formatINR(chosenDeal.outstandingPaise),
         merchant?.storeName || 'Our Store',
       )
     : '';
+  const generatedPreview = chosenDeal
+    ? customMessage.trim() ||
+      (activePaymentLink && !baseGeneratedPreview.includes('http')
+        ? `${baseGeneratedPreview} Pay via UPI: ${activePaymentLink.paymentLinkUrl}`
+        : baseGeneratedPreview)
+    : '';
 
-  const handleSchedule = async (e: React.FormEvent) => {
+  const triggerBackendReminderSend = async (reminderId: string, customerName: string) => {
+    const res = await apiFetch('/api/v1/reminders/run-due', {
+      method: 'POST',
+      body: JSON.stringify({
+        reminderId,
+        ignoreQuietHours: true,
+        ignoreScheduledDate: true,
+      }),
+    });
+    const s = await res.json();
+    if (!res.ok) {
+      throw new Error(s.error || 'Failed to dispatch reminder from backend.');
+    }
+    if (s.dispatched > 0) {
+      showToast('success', `Reminder sent directly from backend to ${customerName}.`);
+    } else if (s.skippedSettled > 0) {
+      showToast('info', 'Skipped: deal is already settled or closed.');
+    } else if (s.cancelledOptOut > 0) {
+      showToast('info', 'Cancelled: customer has opted out of reminders.');
+    } else if (s.failed > 0) {
+      showToast('error', s.lastError || 'Backend delivery failed. Check customer phone & provider config.');
+    } else {
+      showToast('info', 'No matching runnable reminder found.');
+    }
+  };
+
+  const handleSchedule = async (e: React.FormEvent, sendImmediately = false) => {
     e.preventDefault();
     if (!merchant || !chosenDeal) return;
     setCreating(true);
     try {
-      await createReminderRecord(merchant.id, {
+      const reminderId = await createReminderRecord(merchant.id, {
         deal: chosenDeal,
         templateName: chosenTemplate.id,
         messagePreview: generatedPreview,
@@ -95,11 +135,26 @@ export const RemindersView: React.FC = () => {
         status: 'SCHEDULED',
       });
       setCustomMessage('');
-      showToast('success', `Scheduled reminder for ${chosenDeal.customerName} on ${scheduledFor}.`);
+      if (sendImmediately) {
+        await triggerBackendReminderSend(reminderId, chosenDeal.customerName);
+      } else {
+        showToast('success', `Scheduled reminder for ${chosenDeal.customerName} on ${scheduledFor}.`);
+      }
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to schedule reminder.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleSendReminderNow = async (reminderId: string, customerName: string) => {
+    setSendingId(reminderId);
+    try {
+      await triggerBackendReminderSend(reminderId, customerName);
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to send reminder.');
+    } finally {
+      setSendingId(null);
     }
   };
 
@@ -127,10 +182,19 @@ export const RemindersView: React.FC = () => {
       });
       if (serverTickRes.ok) {
         const s = await serverTickRes.json();
-        showToast(
-          'success',
-          `Cloud Scheduler tick: ${s.dispatched} dispatched, ${s.skippedSettled + s.cancelledOptOut} skipped, ${s.deferredQuietHours} deferred (quiet hours).`,
-        );
+        if (s.failed > 0 && s.lastError) {
+          showToast('error', `Dispatched ${s.dispatched}, failed ${s.failed}: ${s.lastError}`);
+        } else if (s.deferredQuietHours > 0 && s.dispatched === 0) {
+          showToast(
+            'info',
+            `Quiet hours active (${s.deferredQuietHours} deferred). Click "Send Now" on a reminder to send immediately.`,
+          );
+        } else {
+          showToast(
+            'success',
+            `Scheduler tick: ${s.dispatched} dispatched, ${s.skippedSettled + s.cancelledOptOut} skipped, ${s.deferredQuietHours} deferred (quiet hours).`,
+          );
+        }
         return;
       }
 
@@ -447,14 +511,23 @@ export const RemindersView: React.FC = () => {
               />
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="submit"
                 disabled={creating}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F766E] hover:bg-[#0D655E] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
-                <span>{creating ? 'Scheduling...' : 'Schedule Approved Reminder'}</span>
+                <span>{creating ? 'Saving...' : 'Schedule for Date'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={creating}
+                onClick={(e) => void handleSchedule(e, true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-50 rounded-lg cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{creating ? 'Sending...' : 'Send Reminder Now'}</span>
               </button>
             </div>
           </form>
@@ -616,19 +689,37 @@ export const RemindersView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {['PENDING_APPROVAL', 'SCHEDULED', 'FAILED'].includes(r.status) && merchant && (
+                    <button
+                      type="button"
+                      disabled={sendingId === r.id}
+                      onClick={() => void handleSendReminderNow(r.id, r.customerName)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{sendingId === r.id ? 'Sending...' : 'Send Now'}</span>
+                    </button>
+                  )}
                   {r.status === 'PENDING_APPROVAL' && merchant && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void updateReminderRecord(merchant.id, r.id, {
+                      disabled={sendingId === r.id}
+                      onClick={async () => {
+                        await updateReminderRecord(merchant.id, r.id, {
                           status: 'SCHEDULED',
                           approvedByUid: merchant.ownerUid,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#0F766E] rounded-lg cursor-pointer"
+                        });
+                        const todayIso = new Date().toISOString().slice(0, 10);
+                        if (!r.scheduledFor || r.scheduledFor.slice(0, 10) <= todayIso) {
+                          await handleSendReminderNow(r.id, r.customerName);
+                        } else {
+                          showToast('success', `Approved reminder; will auto-send on ${r.scheduledFor}.`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#0F766E] disabled:opacity-50 rounded-lg cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approve</span>
+                      <span>Approve & Auto-Send</span>
                     </button>
                   )}
                   {r.status === 'FAILED' && merchant && (

@@ -39,8 +39,12 @@ export interface SchedulerMerchantRecord {
 
 export interface SchedulerStore {
   listMerchants(merchantId?: string): Promise<SchedulerMerchantRecord[]>;
-  listRunnableReminders(merchantId: string): Promise<SchedulerReminderRecord[]>;
+  listRunnableReminders(merchantId: string, reminderId?: string): Promise<SchedulerReminderRecord[]>;
   getDeal(merchantId: string, dealId: string): Promise<SchedulerDealRecord | null>;
+  getLatestActivePaymentLink?(
+    merchantId: string,
+    dealId: string,
+  ): Promise<{ paymentLinkUrl: string; amountPaise: number } | null>;
   getCustomer(merchantId: string, customerId: string): Promise<SchedulerCustomerRecord | null>;
   updateReminder(merchantId: string, reminderId: string, data: Record<string, unknown>): Promise<void>;
   createNotificationLog(merchantId: string, logId: string, data: Record<string, unknown>): Promise<void>;
@@ -57,6 +61,7 @@ export interface SchedulerRunSummary {
   deferredQuietHours: number;
   deferredFutureDate: number;
   failed: number;
+  lastError?: string;
 }
 
 function parseMinutes(hhmm: string): number | null {
@@ -119,7 +124,9 @@ export async function runDueRemindersTick(params: {
   store: SchedulerStore;
   notificationProvider: NotificationProvider;
   merchantId?: string;
+  reminderId?: string;
   ignoreQuietHours?: boolean;
+  ignoreScheduledDate?: boolean;
   now?: Date;
 }): Promise<SchedulerRunSummary> {
   const now = params.now ?? new Date();
@@ -142,7 +149,10 @@ export async function runDueRemindersTick(params: {
       continue;
     }
 
-    const reminders = await params.store.listRunnableReminders(merchant.id);
+    const allRunnable = await params.store.listRunnableReminders(merchant.id, params.reminderId);
+    const reminders = params.reminderId
+      ? allRunnable.filter((r) => r.id === params.reminderId)
+      : allRunnable;
     if (reminders.length === 0) continue;
 
     const todayIso = getDateIsoInTimezone(merchant.timezone, now);
@@ -156,7 +166,7 @@ export async function runDueRemindersTick(params: {
     for (const rem of reminders) {
       summary.processed += 1;
 
-      if (rem.scheduledFor && rem.scheduledFor.slice(0, 10) > todayIso) {
+      if (!params.ignoreScheduledDate && rem.scheduledFor && rem.scheduledFor.slice(0, 10) > todayIso) {
         summary.deferredFutureDate += 1;
         continue;
       }
@@ -198,12 +208,24 @@ export async function runDueRemindersTick(params: {
       }
 
       const recipientPhone = rem.customerPhone || deal.customerPhone || '';
+      const activeLink = params.store.getLatestActivePaymentLink
+        ? await params.store.getLatestActivePaymentLink(merchant.id, rem.dealId)
+        : null;
+      const effectiveMessage =
+        activeLink?.paymentLinkUrl && !rem.messagePreview.includes('http')
+          ? `${rem.messagePreview} Pay via UPI: ${activeLink.paymentLinkUrl}`
+          : rem.messagePreview;
+      const amountRupees = Math.round((activeLink?.amountPaise ?? deal.outstandingPaise) / 100);
+      const amountText = amountRupees > 0 ? `₹${amountRupees.toLocaleString('en-IN')}` : undefined;
+
       try {
         const dispatchRes = await params.notificationProvider.dispatch({
-          recipientPhone: recipientPhone || '+91 00000 00000',
+          recipientPhone,
           customerName: rem.customerName,
           eventType: 'PAYMENT_REMINDER',
-          messageBody: rem.messagePreview,
+          messageBody: effectiveMessage,
+          paymentLinkUrl: activeLink?.paymentLinkUrl,
+          amountText,
         });
 
         const notifId = `ntf_${crypto.randomBytes(6).toString('hex')}`;
@@ -216,7 +238,7 @@ export async function runDueRemindersTick(params: {
           recipientPhone: recipientPhone.slice(0, 32),
           channel: dispatchRes.channel === 'WHATSAPP_CLOUD' ? 'WHATSAPP_CLOUD' : 'WHATSAPP_MOCK',
           eventType: 'PAYMENT_REMINDER',
-          messageBody: rem.messagePreview.slice(0, 1200),
+          messageBody: effectiveMessage.slice(0, 1200),
           providerMode: dispatchRes.providerMode,
           deliveryState: dispatchRes.deliveryState,
           providerMessageId: (dispatchRes.providerMessageId || '').slice(0, 128),
@@ -225,13 +247,15 @@ export async function runDueRemindersTick(params: {
         });
 
         if (dispatchRes.deliveryState === 'FAILED') {
+          const errNote = (dispatchRes.note || 'Notification provider failed').slice(0, 300);
           await params.store.updateReminder(merchant.id, rem.id, {
             status: 'FAILED',
             retryCount: Math.min(5, (rem.retryCount || 0) + 1),
-            lastError: (dispatchRes.note || 'Notification provider failed').slice(0, 300),
+            lastError: errNote,
             updatedAt: params.store.serverTimestamp(),
           });
           summary.failed += 1;
+          summary.lastError = errNote;
         } else {
           await params.store.updateReminder(merchant.id, rem.id, {
             status: 'ACCEPTED_BY_PROVIDER',
@@ -242,13 +266,15 @@ export async function runDueRemindersTick(params: {
           merchantSent += 1;
         }
       } catch (err: unknown) {
+        const errNote = (err instanceof Error ? err.message : 'Notification dispatch failed').slice(0, 300);
         await params.store.updateReminder(merchant.id, rem.id, {
           status: 'FAILED',
           retryCount: Math.min(5, (rem.retryCount || 0) + 1),
-          lastError: (err instanceof Error ? err.message : 'Notification dispatch failed').slice(0, 300),
+          lastError: errNote,
           updatedAt: params.store.serverTimestamp(),
         });
         summary.failed += 1;
+        summary.lastError = errNote;
       }
     }
 
@@ -312,7 +338,7 @@ export function createAdminFirestoreSchedulerStore(
         };
       });
     },
-    async listRunnableReminders(merchantId: string) {
+    async listRunnableReminders(merchantId: string, reminderId?: string) {
       const snap = await adminDb.collection('merchants').doc(merchantId).collection('reminders').get();
       return snap.docs
         .map((docSnap) => {
@@ -331,7 +357,15 @@ export function createAdminFirestoreSchedulerStore(
             retryCount: Number(d.retryCount || 0),
           };
         })
-        .filter((r) => r.status === 'SCHEDULED' || (r.status === 'FAILED' && r.retryCount < 5));
+        .filter((r) => {
+          if (reminderId) {
+            return (
+              r.id === reminderId &&
+              ['SCHEDULED', 'FAILED', 'PENDING_APPROVAL'].includes(r.status)
+            );
+          }
+          return r.status === 'SCHEDULED' || (r.status === 'FAILED' && r.retryCount < 5);
+        });
     },
     async getDeal(merchantId: string, dealId: string) {
       if (!dealId) return null;
@@ -343,6 +377,29 @@ export function createAdminFirestoreSchedulerStore(
         status: String(d.status || ''),
         outstandingPaise: Number(d.outstandingPaise || 0),
         customerPhone: typeof d.customerPhone === 'string' ? d.customerPhone : '',
+      };
+    },
+    async getLatestActivePaymentLink(merchantId: string, dealId: string) {
+      if (!dealId) return null;
+      const snap = await adminDb
+        .collection('merchants')
+        .doc(merchantId)
+        .collection('payments')
+        .where('dealId', '==', dealId)
+        .get();
+      const candidates = snap.docs
+        .map((docSnap) => docSnap.data() || {})
+        .filter(
+          (p) =>
+            ['LINK_CREATED', 'PENDING'].includes(String(p.status || '')) &&
+            typeof p.paymentLinkUrl === 'string' &&
+            p.paymentLinkUrl.startsWith('http'),
+        );
+      if (candidates.length === 0) return null;
+      const first = candidates[0];
+      return {
+        paymentLinkUrl: String(first.paymentLinkUrl),
+        amountPaise: Number(first.amountPaise || 0),
       };
     },
     async getCustomer(merchantId: string, customerId: string) {

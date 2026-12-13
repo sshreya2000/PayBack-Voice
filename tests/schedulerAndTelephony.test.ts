@@ -167,6 +167,21 @@ test('runDueRemindersTick skips settled deals, cancels opted-out customers, resp
   assert.equal(updatedStatuses.get('rem_optout'), 'CANCELLED');
   assert.equal(notifCount, 1);
   assert.equal(auditCount, 2);
+
+  // Targeted immediate send bypasses quiet hours and future date when merchant clicks "Send Now"
+  const targetedSummary = await runDueRemindersTick({
+    store,
+    notificationProvider: notifProvider,
+    merchantId: 'merch_1',
+    reminderId: 'rem_future',
+    ignoreQuietHours: true,
+    ignoreScheduledDate: true,
+    now: new Date('2026-12-13T17:00:00.000Z'),
+  });
+  assert.equal(targetedSummary.dispatched, 1);
+  assert.equal(updatedStatuses.get('rem_future'), 'ACCEPTED_BY_PROVIDER');
+  assert.equal(notifCount, 2);
+  assert.equal(auditCount, 3);
 });
 
 test('Twilio signature verification, TwiML XML escaping, and simulator fallback work cleanly', async () => {
