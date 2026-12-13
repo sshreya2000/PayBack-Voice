@@ -14,6 +14,7 @@ import {
 import { useMerchant } from '../context/MerchantContext';
 import { apiFetch } from '../lib/firebase';
 import { formatINR, formatTimestamp, paiseToRupeesString, rupeesToPaise } from '../lib/money';
+import { buildPaymentLinkMessage, buildWhatsAppShareUrl } from '../lib/whatsapp';
 import {
   createPaymentLinkRecord,
   logNotificationEvent,
@@ -40,13 +41,7 @@ interface CreatedLinkShareState {
   whatsappUrl: string | null;
   providerMode: string;
   autoDelivered: boolean;
-}
-
-function buildWhatsAppShareUrl(phone: string, text: string): string | null {
-  const digits = phone.replace(/[^\d]/g, '');
-  if (digits.length < 10) return null;
-  const e164 = digits.length === 10 ? `91${digits}` : digits;
-  return `https://wa.me/${e164}?text=${encodeURIComponent(text.slice(0, 1000))}`;
+  deliveryFailedNote?: string;
 }
 
 export const PaymentsView: React.FC = () => {
@@ -143,34 +138,30 @@ export const PaymentsView: React.FC = () => {
         expiresAt: data.expiresAt,
       });
 
-      const customerMessage = `Namaste ${chosenDeal.customerName}, here is your UPI payment link for ${formatINR(requestedPaise)} (${chosenDeal.productName}): ${data.paymentLinkUrl}`;
-
-      // Dispatch notification via active NotificationProvider
-      const notifRes = await apiFetch('/api/v1/notifications/dispatch', {
-        method: 'POST',
-        body: JSON.stringify({
-          recipientPhone: chosenDeal.customerPhone || '+91 00000 00000',
-          customerName: chosenDeal.customerName,
-          eventType: 'PAYMENT_LINK',
-          messageBody: customerMessage,
-        }),
+      const customerMessage = buildPaymentLinkMessage({
+        customerName: chosenDeal.customerName,
+        amountPaise: requestedPaise,
+        productName: chosenDeal.productName,
+        paymentLinkUrl: data.paymentLinkUrl,
       });
-      const notifData = await notifRes.json();
-      await logNotificationEvent(merchant.id, {
+
+      const dispatchResult = await dispatchPaymentLinkNotification({
         dealId: chosenDeal.id,
         customerName: chosenDeal.customerName,
-        recipientPhone: chosenDeal.customerPhone,
-        channel: notifData.channel || 'WHATSAPP_MOCK',
-        eventType: 'PAYMENT_LINK',
+        customerPhone: chosenDeal.customerPhone || '',
+        amountPaise: requestedPaise,
+        paymentLinkUrl: data.paymentLinkUrl,
         messageBody: customerMessage,
-        providerMode: notifData.providerMode || 'MOCK',
-        deliveryState: notifData.deliveryState || 'ACCEPTED_BY_PROVIDER',
-        providerMessageId: notifData.providerMessageId || '',
       });
 
       const whatsappUrl =
-        (typeof notifData.actionUrl === 'string' && notifData.actionUrl) ||
+        (typeof dispatchResult.actionUrl === 'string' && dispatchResult.actionUrl) ||
         buildWhatsAppShareUrl(chosenDeal.customerPhone || '', customerMessage);
+
+      const autoDelivered =
+        dispatchResult.providerMode === 'LIVE' && dispatchResult.deliveryState === 'ACCEPTED_BY_PROVIDER';
+      const deliveryFailed =
+        dispatchResult.providerMode === 'LIVE' && dispatchResult.deliveryState === 'FAILED';
 
       setLatestCreatedShare({
         customerName: chosenDeal.customerName,
@@ -179,16 +170,96 @@ export const PaymentsView: React.FC = () => {
         paymentLinkId: data.paymentLinkId,
         paymentLinkUrl: data.paymentLinkUrl,
         whatsappUrl,
-        providerMode: notifData.providerName || providerStatus.notification,
-        autoDelivered: notifData.providerMode === 'LIVE' && notifData.deliveryState === 'ACCEPTED_BY_PROVIDER',
+        providerMode: dispatchResult.providerName || providerStatus.notification,
+        autoDelivered,
+        deliveryFailedNote: deliveryFailed ? dispatchResult.note : undefined,
       });
 
       setAmountRupees('');
-      showToast('success', `Generated ${data.modeLabel} link ${data.paymentLinkId}.`);
+      if (autoDelivered) {
+        showToast(
+          'success',
+          `Generated ${data.modeLabel} link and sent via WhatsApp Cloud API (${dispatchResult.providerMessageId}).`,
+        );
+      } else if (deliveryFailed) {
+        showToast('error', `Link created, but WhatsApp Cloud API failed: ${dispatchResult.note}`);
+      } else {
+        showToast('success', `Generated ${data.modeLabel} link ${data.paymentLinkId}.`);
+      }
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to create payment link.');
     } finally {
       setCreatingLink(false);
+    }
+  };
+
+  const dispatchPaymentLinkNotification = async (params: {
+    dealId: string;
+    customerName: string;
+    customerPhone: string;
+    amountPaise: number;
+    paymentLinkUrl: string;
+    messageBody: string;
+  }) => {
+    const notifRes = await apiFetch('/api/v1/notifications/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({
+        recipientPhone: params.customerPhone,
+        customerName: params.customerName,
+        eventType: 'PAYMENT_LINK',
+        messageBody: params.messageBody,
+        paymentLinkUrl: params.paymentLinkUrl,
+        amountText: formatINR(params.amountPaise),
+      }),
+    });
+    const notifData = await notifRes.json();
+    if (merchant) {
+      await logNotificationEvent(merchant.id, {
+        dealId: params.dealId,
+        customerName: params.customerName,
+        recipientPhone: params.customerPhone,
+        channel: notifData.channel || 'WHATSAPP_MOCK',
+        eventType: 'PAYMENT_LINK',
+        messageBody: params.messageBody,
+        providerMode: notifData.providerMode || 'MOCK',
+        deliveryState: notifData.deliveryState || 'ACCEPTED_BY_PROVIDER',
+        providerMessageId: notifData.providerMessageId || '',
+      });
+    }
+    return notifData as {
+      providerName?: string;
+      providerMode?: 'MOCK' | 'LIVE';
+      deliveryState?: 'ACCEPTED_BY_PROVIDER' | 'FAILED';
+      providerMessageId?: string;
+      actionUrl?: string;
+      note?: string;
+    };
+  };
+
+  const handleSendRowWhatsAppApi = async (
+    payment: PaymentRecord,
+    customerPhone: string,
+    messageBody: string,
+  ) => {
+    setBusyPaymentId(payment.id);
+    try {
+      const res = await dispatchPaymentLinkNotification({
+        dealId: payment.dealId,
+        customerName: payment.customerName,
+        customerPhone,
+        amountPaise: payment.amountPaise,
+        paymentLinkUrl: payment.paymentLinkUrl,
+        messageBody,
+      });
+      if (res.deliveryState === 'ACCEPTED_BY_PROVIDER') {
+        showToast('success', `Sent payment link to ${payment.customerName} via WhatsApp Cloud API.`);
+      } else {
+        showToast('error', res.note || 'WhatsApp Cloud API delivery failed.');
+      }
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to send WhatsApp notification.');
+    } finally {
+      setBusyPaymentId(null);
     }
   };
 
@@ -359,9 +430,13 @@ export const PaymentsView: React.FC = () => {
                 <p className="text-emerald-700 font-medium">
                   Sent automatically via WhatsApp Cloud API ({latestCreatedShare.providerMode}).
                 </p>
+              ) : latestCreatedShare.deliveryFailedNote ? (
+                <p className="text-red-700 font-medium">
+                  WhatsApp Cloud API delivery failed: {latestCreatedShare.deliveryFailedNote}
+                </p>
               ) : !latestCreatedShare.whatsappUrl ? (
                 <p className="text-amber-800">
-                  Add a 10+ digit customer phone number to enable one-click WhatsApp sharing, or copy the link above.
+                  Add a 10+ digit customer phone number to enable WhatsApp delivery, or copy the link above.
                 </p>
               ) : (
                 <p className="text-teal-700">
@@ -444,10 +519,13 @@ export const PaymentsView: React.FC = () => {
                   const linkedDeal = deals.find((d) => d.id === p.dealId);
                   const linkedCustomer = customers.find((c) => c.id === p.customerId);
                   const customerPhone = linkedCustomer?.phone || linkedDeal?.customerPhone || '';
-                  const rowWaUrl = buildWhatsAppShareUrl(
-                    customerPhone,
-                    `Namaste ${p.customerName}, here is your UPI payment link for ${formatINR(p.amountPaise)}${linkedDeal ? ` (${linkedDeal.productName})` : ''}: ${p.paymentLinkUrl}`,
-                  );
+                  const rowMessage = buildPaymentLinkMessage({
+                    customerName: p.customerName,
+                    amountPaise: p.amountPaise,
+                    productName: linkedDeal?.productName,
+                    paymentLinkUrl: p.paymentLinkUrl,
+                  });
+                  const rowWaUrl = buildWhatsAppShareUrl(customerPhone, rowMessage);
                   return (
                   <tr key={p.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4">
@@ -499,7 +577,20 @@ export const PaymentsView: React.FC = () => {
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {p.status === 'LINK_CREATED' || p.status === 'PENDING' ? (
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          {rowWaUrl && (
+                          {providerStatus.notification === 'WHATSAPP_CLOUD' && customerPhone && (
+                            <button
+                              type="button"
+                              disabled={busyPaymentId === p.id}
+                              onClick={() =>
+                                void handleSendRowWhatsAppApi(p, customerPhone, rowMessage)
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-md cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{busyPaymentId === p.id ? 'Sending...' : 'Send WhatsApp'}</span>
+                            </button>
+                          )}
+                          {rowWaUrl && providerStatus.notification !== 'WHATSAPP_CLOUD' && (
                             <a
                               href={rowWaUrl}
                               target="_blank"

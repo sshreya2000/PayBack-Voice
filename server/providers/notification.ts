@@ -14,6 +14,26 @@ export interface NotificationDispatchRequest {
     | 'REMINDER_CANCELLED';
   subject?: string;
   messageBody: string;
+  /** Optional explicit payment link URL to feature in WhatsApp Cloud API messages/templates */
+  paymentLinkUrl?: string;
+  /** Optional formatted amount string (e.g. "₹5,000") for WhatsApp template parameters */
+  amountText?: string;
+}
+
+export function normalizeWhatsAppPhone(phone?: string): string {
+  const digits = (phone || '').replace(/[^\d]/g, '');
+  if (digits.length < 10) return '';
+  return digits.length === 10 ? `91${digits}` : digits;
+}
+
+function buildWhatsAppClickToChatUrl(e164Digits: string, messageBody: string): string {
+  return `https://wa.me/${e164Digits}?text=${encodeURIComponent(messageBody.slice(0, 1200))}`;
+}
+
+function extractUrlFromMessage(messageBody: string, explicitUrl?: string): string {
+  if (explicitUrl?.trim()) return explicitUrl.trim();
+  const match = messageBody.match(/https?:\/\/\S+/i);
+  return match ? match[0].replace(/[),.]+$/, '') : '';
 }
 
 export interface NotificationDispatchResult {
@@ -89,8 +109,8 @@ export class WhatsAppClickToChatProvider implements NotificationProvider {
   > = [];
 
   async dispatch(req: NotificationDispatchRequest): Promise<NotificationDispatchResult> {
-    const digits = (req.recipientPhone || '').replace(/[^\d]/g, '');
-    if (digits.length < 10) {
+    const e164Digits = normalizeWhatsAppPhone(req.recipientPhone);
+    if (!e164Digits) {
       return {
         providerName: 'WHATSAPP_LINK',
         providerMode: 'MOCK',
@@ -102,8 +122,7 @@ export class WhatsAppClickToChatProvider implements NotificationProvider {
       };
     }
 
-    const e164Digits = digits.length === 10 ? `91${digits}` : digits;
-    const actionUrl = `https://wa.me/${e164Digits}?text=${encodeURIComponent(req.messageBody.slice(0, 1200))}`;
+    const actionUrl = buildWhatsAppClickToChatUrl(e164Digits, req.messageBody);
     const id = `walink_${crypto.randomBytes(6).toString('hex')}`;
 
     this.recordedMessages.push({
@@ -331,12 +350,21 @@ export class EmailNotificationProvider implements NotificationProvider {
   }
 }
 
+export interface WhatsAppCloudOptions {
+  apiVersion?: string;
+  templateName?: string;
+  templateLanguage?: string;
+}
+
 export class WhatsAppNotificationProvider implements NotificationProvider {
   readonly providerName = 'WHATSAPP_CLOUD' as const;
   private readonly accessToken: string;
   private readonly phoneNumberId: string;
+  private readonly apiVersion: string;
+  private readonly templateName: string;
+  private readonly templateLanguage: string;
 
-  constructor(accessToken: string, phoneNumberId: string) {
+  constructor(accessToken: string, phoneNumberId: string, options?: WhatsAppCloudOptions) {
     if (!accessToken.trim() || !phoneNumberId.trim()) {
       throw new Error(
         'WhatsAppNotificationProvider requires WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID.',
@@ -344,11 +372,55 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
     }
     this.accessToken = accessToken.trim();
     this.phoneNumberId = phoneNumberId.trim();
+    const rawVersion = (options?.apiVersion || 'v22.0').trim();
+    this.apiVersion = /^v\d+\.\d+$/.test(rawVersion) ? rawVersion : 'v22.0';
+    this.templateName = (options?.templateName || '').trim();
+    this.templateLanguage = (options?.templateLanguage || 'en_US').trim() || 'en_US';
+  }
+
+  private buildPayload(normalizedPhone: string, req: NotificationDispatchRequest): Record<string, unknown> {
+    if (!this.templateName) {
+      return {
+        messaging_product: 'whatsapp',
+        to: normalizedPhone,
+        type: 'text',
+        text: {
+          preview_url: true,
+          body: req.messageBody.slice(0, 1200),
+        },
+      };
+    }
+
+    const linkOrMessage = extractUrlFromMessage(req.messageBody, req.paymentLinkUrl) || req.messageBody.slice(0, 500);
+    const templateObj: Record<string, unknown> = {
+      name: this.templateName,
+      language: { code: this.templateLanguage },
+    };
+
+    if (this.templateName !== 'hello_world') {
+      templateObj.components = [
+        {
+          type: 'body',
+          parameters: [
+            { type: 'text', text: (req.customerName || 'Customer').slice(0, 120) },
+            { type: 'text', text: (req.amountText || req.eventType.replace(/_/g, ' ')).slice(0, 120) },
+            { type: 'text', text: linkOrMessage.slice(0, 500) },
+          ],
+        },
+      ];
+    }
+
+    return {
+      messaging_product: 'whatsapp',
+      to: normalizedPhone,
+      type: 'template',
+      template: templateObj,
+    };
   }
 
   async dispatch(req: NotificationDispatchRequest): Promise<NotificationDispatchResult> {
-    const normalizedPhone = (req.recipientPhone || '').replace(/[^\d]/g, '');
-    if (normalizedPhone.length < 10) {
+    const normalizedPhone = normalizeWhatsAppPhone(req.recipientPhone);
+    if (!normalizedPhone) {
       return {
         providerName: 'WHATSAPP_CLOUD',
         providerMode: 'LIVE',
@@ -356,26 +428,36 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
         deliveryState: 'FAILED',
         providerMessageId: '',
         externallySent: false,
-        note: 'Valid E.164 recipient phone number required for WhatsApp Cloud API.',
+        note: 'Valid 10+ digit E.164 recipient phone number required for WhatsApp Cloud API.',
       };
     }
 
-    const response = await fetch(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(this.phoneNumberId)}/messages`,
-      {
+    const fallbackActionUrl = buildWhatsAppClickToChatUrl(normalizedPhone, req.messageBody);
+    const endpoint = `https://graph.facebook.com/${this.apiVersion}/${encodeURIComponent(this.phoneNumberId)}/messages`;
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: normalizedPhone,
-          type: 'text',
-          text: { body: req.messageBody.slice(0, 1200) },
-        }),
-      },
-    );
+        body: JSON.stringify(this.buildPayload(normalizedPhone, req)),
+      });
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      return {
+        providerName: 'WHATSAPP_CLOUD',
+        providerMode: 'LIVE',
+        channel: 'WHATSAPP_CLOUD',
+        deliveryState: 'FAILED',
+        providerMessageId: '',
+        externallySent: false,
+        actionUrl: fallbackActionUrl,
+        note: `WhatsApp Cloud API network error: ${errMsg.slice(0, 180)}`,
+      };
+    }
 
     if (!response.ok) {
       const errText = await response.text();
@@ -386,7 +468,8 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
         deliveryState: 'FAILED',
         providerMessageId: '',
         externallySent: false,
-        note: `WhatsApp Cloud API error (${response.status}): ${errText.slice(0, 180)}`,
+        actionUrl: fallbackActionUrl,
+        note: `WhatsApp Cloud API error (${response.status}): ${errText.slice(0, 200)}`,
       };
     }
 
@@ -400,7 +483,9 @@ export class WhatsAppNotificationProvider implements NotificationProvider {
       deliveryState: 'ACCEPTED_BY_PROVIDER',
       providerMessageId: messageId,
       externallySent: true,
-      note: 'Accepted by Meta WhatsApp Business Cloud API.',
+      note: this.templateName
+        ? `Sent via Meta WhatsApp Cloud API template "${this.templateName}".`
+        : 'Sent via Meta WhatsApp Business Cloud API.',
     };
   }
 }

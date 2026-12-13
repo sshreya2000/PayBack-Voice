@@ -170,6 +170,80 @@ test('Free NotificationProviders: WhatsAppClickToChat (wa.me), TelegramBot, Node
   assert.throws(() => new WhatsAppNotificationProvider('', ''), /WHATSAPP_ACCESS_TOKEN/);
 });
 
+test('WhatsAppNotificationProvider normalizes Indian phones, sends text with preview_url, or sends template payload', async () => {
+  const originalFetch = globalThis.fetch;
+  const captured: Array<{ url: string; body: Record<string, any> }> = [];
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const body = JSON.parse(String(init?.body || '{}'));
+    captured.push({ url, body });
+
+    if (body.to === '910000000000') {
+      return new Response('{"error":{"message":"Test recipient missing"}}', { status: 400 });
+    }
+    return new Response(JSON.stringify({ messages: [{ id: 'wamid.test123' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    // Default text mode with preview_url + 10-digit 91 normalization
+    const textProvider = new WhatsAppNotificationProvider('token_1', '1492785877256173', {
+      apiVersion: 'v25.0',
+    });
+    const textRes = await textProvider.dispatch({
+      recipientPhone: '8431466015',
+      customerName: 'Ramesh Traders',
+      eventType: 'PAYMENT_LINK',
+      messageBody: 'Namaste Ramesh, pay ₹5,000 here: https://rzp.io/i/abc123',
+      paymentLinkUrl: 'https://rzp.io/i/abc123',
+      amountText: '₹5,000',
+    });
+    assert.equal(textRes.deliveryState, 'ACCEPTED_BY_PROVIDER');
+    assert.equal(textRes.externallySent, true);
+    assert.equal(textRes.providerMessageId, 'wamid.test123');
+    assert.equal(captured[0].url, 'https://graph.facebook.com/v25.0/1492785877256173/messages');
+    assert.equal(captured[0].body.to, '918431466015');
+    assert.equal(captured[0].body.type, 'text');
+    assert.equal(captured[0].body.text.preview_url, true);
+
+    // Template mode for business-initiated messages outside 24h window
+    const tplProvider = new WhatsAppNotificationProvider('token_1', '1492785877256173', {
+      apiVersion: 'v25.0',
+      templateName: 'jaspers_market_order_confirmation_v1',
+      templateLanguage: 'en_US',
+    });
+    const tplRes = await tplProvider.dispatch({
+      recipientPhone: '+91 84314 66015',
+      customerName: 'Ramesh Traders',
+      eventType: 'PAYMENT_LINK',
+      messageBody: 'Pay here: https://rzp.io/i/abc123',
+      paymentLinkUrl: 'https://rzp.io/i/abc123',
+      amountText: '₹5,000',
+    });
+    assert.equal(tplRes.deliveryState, 'ACCEPTED_BY_PROVIDER');
+    assert.equal(captured[1].body.to, '918431466015');
+    assert.equal(captured[1].body.type, 'template');
+    assert.equal(captured[1].body.template.name, 'jaspers_market_order_confirmation_v1');
+    assert.equal(captured[1].body.template.components[0].parameters[2].text, 'https://rzp.io/i/abc123');
+
+    // Error handling includes fallback wa.me actionUrl
+    const failRes = await textProvider.dispatch({
+      recipientPhone: '910000000000',
+      customerName: 'Fail User',
+      eventType: 'PAYMENT_LINK',
+      messageBody: 'Pay here: https://rzp.io/i/abc123',
+    });
+    assert.equal(failRes.deliveryState, 'FAILED');
+    assert.equal(failRes.externallySent, false);
+    assert.ok(failRes.actionUrl?.startsWith('https://wa.me/910000000000?text='));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('AIProviders: GeminiAIProvider and OllamaAIProvider instantiate cleanly', async () => {
   const geminiReg = createProviderRegistry({ AI_PROVIDER: 'gemini' });
   assert.ok(geminiReg.ai instanceof GeminiAIProvider);

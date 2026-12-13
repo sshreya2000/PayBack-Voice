@@ -63,6 +63,11 @@ export function createProviderRegistry(
     notification = new WhatsAppNotificationProvider(
       env.WHATSAPP_ACCESS_TOKEN || '',
       env.WHATSAPP_PHONE_NUMBER_ID || '',
+      {
+        apiVersion: env.WHATSAPP_API_VERSION,
+        templateName: env.WHATSAPP_TEMPLATE_NAME,
+        templateLanguage: env.WHATSAPP_TEMPLATE_LANG,
+      },
     );
   } else if (config.notificationProvider === 'telegram') {
     notification = new TelegramNotificationProvider(

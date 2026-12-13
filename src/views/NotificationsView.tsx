@@ -1,20 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, MessageCircle } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { apiFetch } from '../lib/firebase';
 import { formatTimestamp } from '../lib/money';
+import { buildWhatsAppShareUrl, resolveNotificationDisplay } from '../lib/whatsapp';
 import { StatusLabel } from '../components/StatusLabel';
 
-function buildFreeWhatsAppLink(phone: string, text: string): string | null {
-  const digits = phone.replace(/[^\d]/g, '');
-  if (digits.length < 10) return null;
-  const e164 = digits.length === 10 ? `91${digits}` : digits;
-  return `https://wa.me/${e164}?text=${encodeURIComponent(text.slice(0, 1000))}`;
-}
-
 export const NotificationsView: React.FC = () => {
-  const { merchant, notifications } = useMerchant();
+  const { merchant, notifications, payments, deals, showToast } = useMerchant();
   const [filterType, setFilterType] = useState<string>('ALL');
   const [activeProvider, setActiveProvider] = useState<string>('WHATSAPP_LINK');
+  const [sendingId, setSendingId] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/v1/health')
@@ -33,6 +29,41 @@ export const NotificationsView: React.FC = () => {
     if (filterType === 'ALL') return notifications;
     return notifications.filter((n) => n.eventType === filterType);
   }, [notifications, filterType]);
+
+  const handleSendViaWhatsAppApi = async (params: {
+    id: string;
+    recipientPhone: string;
+    customerName: string;
+    eventType: string;
+    messageBody: string;
+    paymentLinkUrl?: string;
+    amountText?: string;
+  }) => {
+    setSendingId(params.id);
+    try {
+      const res = await apiFetch('/api/v1/notifications/dispatch', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipientPhone: params.recipientPhone,
+          customerName: params.customerName,
+          eventType: params.eventType,
+          messageBody: params.messageBody,
+          paymentLinkUrl: params.paymentLinkUrl,
+          amountText: params.amountText,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.deliveryState === 'FAILED') {
+        showToast('error', data.note || data.error || 'WhatsApp Cloud API delivery failed.');
+      } else {
+        showToast('success', `Sent to ${params.customerName} via WhatsApp Cloud API.`);
+      }
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to send WhatsApp notification.');
+    } finally {
+      setSendingId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -84,7 +115,8 @@ export const NotificationsView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filtered.map((n) => {
-                  const waHref = buildFreeWhatsAppLink(n.recipientPhone || '', n.messageBody);
+                  const resolved = resolveNotificationDisplay(n, payments, deals);
+                  const waHref = buildWhatsAppShareUrl(n.recipientPhone || '', resolved.messageBody);
                   return (
                     <tr key={n.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 align-top">
@@ -94,7 +126,7 @@ export const NotificationsView: React.FC = () => {
                         </p>
                       </td>
                       <td className="py-3 px-3 align-top text-xs text-slate-700 max-w-md">
-                        <p className="leading-relaxed">{n.messageBody}</p>
+                        <p className="leading-relaxed break-words">{resolved.messageBody}</p>
                         {n.providerMessageId && (
                           <p className="font-mono text-[11px] text-slate-400 mt-1">
                             Provider Ref: {n.providerMessageId} ({n.providerMode})
@@ -105,7 +137,27 @@ export const NotificationsView: React.FC = () => {
                         <StatusLabel status={n.deliveryState} />
                       </td>
                       <td className="py-3 px-4 align-top text-right whitespace-nowrap space-y-1">
-                        {waHref && (
+                        {activeProvider === 'WHATSAPP_CLOUD' && n.recipientPhone ? (
+                          <button
+                            type="button"
+                            disabled={sendingId === n.id}
+                            onClick={() =>
+                              void handleSendViaWhatsAppApi({
+                                id: n.id,
+                                recipientPhone: n.recipientPhone,
+                                customerName: n.customerName,
+                                eventType: n.eventType,
+                                messageBody: resolved.messageBody,
+                                paymentLinkUrl: resolved.paymentLinkUrl,
+                                amountText: resolved.amountText,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-md cursor-pointer"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>{sendingId === n.id ? 'Sending...' : 'Send via WhatsApp'}</span>
+                          </button>
+                        ) : waHref ? (
                           <a
                             href={waHref}
                             target="_blank"
@@ -115,7 +167,7 @@ export const NotificationsView: React.FC = () => {
                             <span>Send via WhatsApp</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
-                        )}
+                        ) : null}
                         <p className="font-mono text-[11px] text-slate-500">
                           {formatTimestamp(n.createdAt, merchant?.timezone)}
                         </p>

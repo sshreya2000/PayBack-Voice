@@ -165,7 +165,7 @@ export const RemindersView: React.FC = () => {
         const res = await apiFetch('/api/v1/notifications/dispatch', {
           method: 'POST',
           body: JSON.stringify({
-            recipientPhone: rem.customerPhone || deal.customerPhone || '+91 00000 00000',
+            recipientPhone: rem.customerPhone || deal.customerPhone || '',
             customerName: rem.customerName,
             eventType: 'PAYMENT_REMINDER',
             messageBody: rem.messagePreview,

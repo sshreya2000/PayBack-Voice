@@ -258,6 +258,8 @@ const notificationSchema = z.object({
   ]),
   subject: z.string().max(200).optional(),
   messageBody: z.string().min(1).max(1200),
+  paymentLinkUrl: z.string().max(500).optional(),
+  amountText: z.string().max(80).optional(),
 });
 
 const agentChatSchema = z.object({
