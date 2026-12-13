@@ -3,7 +3,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  ExternalLink,
   Link2,
+  MessageCircle,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -29,6 +31,24 @@ interface ProviderStatus {
   notification: string;
 }
 
+interface CreatedLinkShareState {
+  customerName: string;
+  customerPhone: string;
+  amountPaise: number;
+  paymentLinkId: string;
+  paymentLinkUrl: string;
+  whatsappUrl: string | null;
+  providerMode: string;
+  autoDelivered: boolean;
+}
+
+function buildWhatsAppShareUrl(phone: string, text: string): string | null {
+  const digits = phone.replace(/[^\d]/g, '');
+  if (digits.length < 10) return null;
+  const e164 = digits.length === 10 ? `91${digits}` : digits;
+  return `https://wa.me/${e164}?text=${encodeURIComponent(text.slice(0, 1000))}`;
+}
+
 export const PaymentsView: React.FC = () => {
   const { merchant, deals, customers, payments, showToast } = useMerchant();
 
@@ -47,6 +67,7 @@ export const PaymentsView: React.FC = () => {
   const [creatingLink, setCreatingLink] = useState(false);
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [lastWebhookLog, setLastWebhookLog] = useState<string | null>(null);
+  const [latestCreatedShare, setLatestCreatedShare] = useState<CreatedLinkShareState | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus>({
     payment: 'MOCK_RAZORPAY',
     isPaymentMock: true,
@@ -122,6 +143,8 @@ export const PaymentsView: React.FC = () => {
         expiresAt: data.expiresAt,
       });
 
+      const customerMessage = `Namaste ${chosenDeal.customerName}, here is your UPI payment link for ${formatINR(requestedPaise)} (${chosenDeal.productName}): ${data.paymentLinkUrl}`;
+
       // Dispatch notification via active NotificationProvider
       const notifRes = await apiFetch('/api/v1/notifications/dispatch', {
         method: 'POST',
@@ -129,7 +152,7 @@ export const PaymentsView: React.FC = () => {
           recipientPhone: chosenDeal.customerPhone || '+91 00000 00000',
           customerName: chosenDeal.customerName,
           eventType: 'PAYMENT_LINK',
-          messageBody: `Namaste ${chosenDeal.customerName}, here is your UPI payment link for ${formatINR(requestedPaise)} (${chosenDeal.productName}): ${data.paymentLinkUrl}`,
+          messageBody: customerMessage,
         }),
       });
       const notifData = await notifRes.json();
@@ -139,10 +162,25 @@ export const PaymentsView: React.FC = () => {
         recipientPhone: chosenDeal.customerPhone,
         channel: notifData.channel || 'WHATSAPP_MOCK',
         eventType: 'PAYMENT_LINK',
-        messageBody: `Payment link ${data.paymentLinkId} for ${formatINR(requestedPaise)} queued via ${notifData.providerName || 'MOCK'}.`,
+        messageBody: customerMessage,
         providerMode: notifData.providerMode || 'MOCK',
         deliveryState: notifData.deliveryState || 'ACCEPTED_BY_PROVIDER',
         providerMessageId: notifData.providerMessageId || '',
+      });
+
+      const whatsappUrl =
+        (typeof notifData.actionUrl === 'string' && notifData.actionUrl) ||
+        buildWhatsAppShareUrl(chosenDeal.customerPhone || '', customerMessage);
+
+      setLatestCreatedShare({
+        customerName: chosenDeal.customerName,
+        customerPhone: chosenDeal.customerPhone || '',
+        amountPaise: requestedPaise,
+        paymentLinkId: data.paymentLinkId,
+        paymentLinkUrl: data.paymentLinkUrl,
+        whatsappUrl,
+        providerMode: notifData.providerName || providerStatus.notification,
+        autoDelivered: notifData.providerMode === 'LIVE' && notifData.deliveryState === 'ACCEPTED_BY_PROVIDER',
       });
 
       setAmountRupees('');
@@ -308,6 +346,63 @@ export const PaymentsView: React.FC = () => {
           </form>
         )}
 
+        {latestCreatedShare && (
+          <div className="mt-4 p-4 rounded-xl bg-teal-50 border border-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 text-xs">
+              <p className="font-semibold text-teal-950">
+                Payment link ready for {latestCreatedShare.customerName} ({formatINR(latestCreatedShare.amountPaise)})
+              </p>
+              <p className="text-teal-800 font-mono break-all">
+                {latestCreatedShare.paymentLinkUrl}
+              </p>
+              {latestCreatedShare.autoDelivered ? (
+                <p className="text-emerald-700 font-medium">
+                  Sent automatically via WhatsApp Cloud API ({latestCreatedShare.providerMode}).
+                </p>
+              ) : !latestCreatedShare.whatsappUrl ? (
+                <p className="text-amber-800">
+                  Add a 10+ digit customer phone number to enable one-click WhatsApp sharing, or copy the link above.
+                </p>
+              ) : (
+                <p className="text-teal-700">
+                  Click below to open WhatsApp with the payment link pre-filled for the customer.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {latestCreatedShare.whatsappUrl && (
+                <a
+                  href={latestCreatedShare.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Send on WhatsApp</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              <a
+                href={latestCreatedShare.paymentLinkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-teal-900 bg-white border border-teal-200 hover:bg-teal-100 rounded-lg"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Link</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => handleCopyLink(latestCreatedShare.paymentLinkUrl)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {lastWebhookLog && (
           <div className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700">
             Webhook Trace: {lastWebhookLog}
@@ -339,11 +434,21 @@ export const PaymentsView: React.FC = () => {
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-3">Verification State</th>
                   <th className="py-3 px-3 text-right">Amount</th>
-                  <th className="py-3 px-4 text-right">Simulate / Actions</th>
+                  <th className="py-3 px-4 text-right">
+                    {providerStatus.isPaymentMock ? 'Simulate / Actions' : 'Actions'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {payments.map((p) => (
+                {payments.map((p) => {
+                  const linkedDeal = deals.find((d) => d.id === p.dealId);
+                  const linkedCustomer = customers.find((c) => c.id === p.customerId);
+                  const customerPhone = linkedCustomer?.phone || linkedDeal?.customerPhone || '';
+                  const rowWaUrl = buildWhatsAppShareUrl(
+                    customerPhone,
+                    `Namaste ${p.customerName}, here is your UPI payment link for ${formatINR(p.amountPaise)}${linkedDeal ? ` (${linkedDeal.productName})` : ''}: ${p.paymentLinkUrl}`,
+                  );
+                  return (
                   <tr key={p.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4">
                       <p className="font-medium text-slate-900">{p.customerName}</p>
@@ -374,7 +479,9 @@ export const PaymentsView: React.FC = () => {
                           Mock Simulated (Not Bank Verified)
                         </span>
                       ) : p.status === 'FAILED' ? (
-                        <span className="text-red-700 font-medium">Simulated Failed</span>
+                        <span className="text-red-700 font-medium">
+                          {providerStatus.isPaymentMock ? 'Simulated Failed' : 'Gateway Payment Failed'}
+                        </span>
                       ) : p.status === 'PENDING' ? (
                         <span className="text-amber-700 font-medium">Awaiting Authorization</span>
                       ) : (
@@ -392,56 +499,84 @@ export const PaymentsView: React.FC = () => {
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {p.status === 'LINK_CREATED' || p.status === 'PENDING' ? (
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyPaymentId === p.id}
-                            onClick={() => void handleSimulateWebhook(p, { outcome: 'PAID' })}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Paid</span>
-                          </button>
-                          {p.status !== 'PENDING' && (
-                            <button
-                              type="button"
-                              disabled={busyPaymentId === p.id}
-                              onClick={() => void handleSimulateWebhook(p, { outcome: 'PENDING' })}
-                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-amber-800 border border-amber-200 hover:bg-amber-50 rounded-md cursor-pointer"
+                          {rowWaUrl && (
+                            <a
+                              href={rowWaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
                             >
-                              <Clock className="w-3.5 h-3.5" />
-                              <span>Pending</span>
-                            </button>
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
                           )}
-                          <button
-                            type="button"
-                            disabled={busyPaymentId === p.id}
-                            onClick={() => void handleSimulateWebhook(p, { outcome: 'FAILED' })}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-md cursor-pointer"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Failed</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyPaymentId === p.id}
-                            onClick={() => void handleSimulateWebhook(p, { tamperSignature: true })}
-                            title="Test invalid HMAC signature rejection"
-                            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer"
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5" />
-                            <span>Bad Sig</span>
-                          </button>
+                          {p.paymentLinkUrl && p.paymentLinkUrl.startsWith('http') && (
+                            <a
+                              href={p.paymentLinkUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-teal-800 border border-teal-200 hover:bg-teal-50 rounded-md"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Open Link</span>
+                            </a>
+                          )}
+                          {providerStatus.isPaymentMock && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyPaymentId === p.id}
+                                onClick={() => void handleSimulateWebhook(p, { outcome: 'PAID' })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Paid</span>
+                              </button>
+                              {p.status !== 'PENDING' && (
+                                <button
+                                  type="button"
+                                  disabled={busyPaymentId === p.id}
+                                  onClick={() => void handleSimulateWebhook(p, { outcome: 'PENDING' })}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-amber-800 border border-amber-200 hover:bg-amber-50 rounded-md cursor-pointer"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>Pending</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyPaymentId === p.id}
+                                onClick={() => void handleSimulateWebhook(p, { outcome: 'FAILED' })}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-md cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Failed</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyPaymentId === p.id}
+                                onClick={() => void handleSimulateWebhook(p, { tamperSignature: true })}
+                                title="Test invalid HMAC signature rejection"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer"
+                              >
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                                <span>Bad Sig</span>
+                              </button>
+                            </>
+                          )}
                         </div>
                       ) : p.status === 'PAID' ? (
                         <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busyPaymentId === p.id}
-                            onClick={() => void handleSimulateWebhook(p, { replayDuplicate: true })}
-                            className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
-                          >
-                            Replay Webhook (Idempotency)
-                          </button>
+                          {providerStatus.isPaymentMock && (
+                            <button
+                              type="button"
+                              disabled={busyPaymentId === p.id}
+                              onClick={() => void handleSimulateWebhook(p, { replayDuplicate: true })}
+                              className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                            >
+                              Replay Webhook (Idempotency)
+                            </button>
+                          )}
                           {merchant && (
                             <button
                               type="button"
@@ -458,7 +593,8 @@ export const PaymentsView: React.FC = () => {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
