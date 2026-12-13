@@ -1,0 +1,418 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated merchant user profile with workspace link and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["MERCHANT_OWNER", "MERCHANT_EMPLOYEE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "merchantId", "role", "createdAt", "updatedAt"]
+    },
+    "Merchant": {
+      "title": "Merchant",
+      "description": "Merchant store account and operational configuration.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "businessCategory": { "type": "string", "enum": ["FURNITURE", "ELECTRONICS", "APPLIANCES", "RETAIL", "OTHER"] },
+        "phone": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "quietHoursStart": { "type": "string", "maxLength": 10 },
+        "quietHoursEnd": { "type": "string", "maxLength": 10 },
+        "whatsappNotificationsEnabled": { "type": "boolean" },
+        "autoRemindersEnabled": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "storeName",
+        "businessCategory",
+        "phone",
+        "city",
+        "currency",
+        "timezone",
+        "quietHoursStart",
+        "quietHoursEnd",
+        "whatsappNotificationsEnabled",
+        "autoRemindersEnabled",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MerchantMember": {
+      "title": "MerchantMember",
+      "description": "Merchant staff member with role-based permissions.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["MERCHANT_OWNER", "MERCHANT_EMPLOYEE"] },
+        "canApproveDeals": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INVITED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchantId", "ownerUid", "email", "fullName", "role", "canApproveDeals", "status", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Merchant customer profile and financial memory summary.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "optedOutReminders": { "type": "boolean" },
+        "totalDealsCount": { "type": "integer" },
+        "totalAgreedPaise": { "type": "integer" },
+        "totalPaidPaise": { "type": "integer" },
+        "outstandingPaise": { "type": "integer" },
+        "lastPromiseText": { "type": "string", "maxLength": 300 },
+        "lastPromiseDate": { "type": "string", "maxLength": 32 },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "name",
+        "phone",
+        "email",
+        "address",
+        "notes",
+        "optedOutReminders",
+        "totalDealsCount",
+        "totalAgreedPaise",
+        "totalPaidPaise",
+        "outstandingPaise",
+        "lastPromiseText",
+        "lastPromiseDate",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Deal": {
+      "title": "Deal",
+      "description": "Structured B2C customer deal captured via voice or manual entry.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "quantity": { "type": "integer" },
+        "quotedPaise": { "type": "integer" },
+        "agreedPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "advanceMentionedPaise": { "type": "integer" },
+        "verifiedPaidPaise": { "type": "integer" },
+        "outstandingPaise": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "PROCESSING", "NEEDS_REVIEW", "APPROVED", "ACTIVE", "PARTIALLY_PAID", "OVERDUE", "COMPLETED", "REJECTED", "CANCELLED"]
+        },
+        "offerExpiryDate": { "type": "string", "maxLength": 32 },
+        "paymentDueDate": { "type": "string", "maxLength": 32 },
+        "paymentTerms": { "type": "string", "maxLength": 500 },
+        "additionalPromises": { "type": "string", "maxLength": 1000 },
+        "language": { "type": "string", "maxLength": 40 },
+        "transcript": { "type": "string", "maxLength": 4000 },
+        "confidence": { "type": "number" },
+        "missingFields": { "type": "array" },
+        "source": { "type": "string", "enum": ["VOICE", "MANUAL"] },
+        "voiceJobId": { "type": "string", "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "productName",
+        "quantity",
+        "quotedPaise",
+        "agreedPaise",
+        "discountPaise",
+        "advanceMentionedPaise",
+        "verifiedPaidPaise",
+        "outstandingPaise",
+        "currency",
+        "status",
+        "offerExpiryDate",
+        "paymentDueDate",
+        "paymentTerms",
+        "additionalPromises",
+        "language",
+        "transcript",
+        "confidence",
+        "missingFields",
+        "source",
+        "voiceJobId",
+        "approvedByUid",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment link and webhook-verified payment ledger record.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dealId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "provider": { "type": "string", "enum": ["MOCK_RAZORPAY", "RAZORPAY_TEST", "UPI_DIRECT"] },
+        "providerEventId": { "type": "string", "maxLength": 128 },
+        "paymentLinkId": { "type": "string", "maxLength": 128 },
+        "paymentLinkUrl": { "type": "string", "maxLength": 400 },
+        "amountPaise": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["LINK_CREATED", "PENDING", "PAID", "PARTIAL", "FAILED", "EXPIRED", "REFUNDED"] },
+        "webhookVerified": { "type": "boolean" },
+        "webhookSignature": { "type": "string", "maxLength": 200 },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "settledAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "dealId",
+        "customerId",
+        "customerName",
+        "provider",
+        "providerEventId",
+        "paymentLinkId",
+        "paymentLinkUrl",
+        "amountPaise",
+        "currency",
+        "status",
+        "webhookVerified",
+        "webhookSignature",
+        "paymentMethod",
+        "expiresAt",
+        "settledAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Scheduled payment follow-up reminder with outbox status.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dealId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "channel": { "type": "string", "enum": ["WHATSAPP_MOCK", "WHATSAPP_CLOUD", "SMS_MOCK"] },
+        "templateName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "messagePreview": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "scheduledFor": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING_APPROVAL", "SCHEDULED", "QUEUED_OUTBOX", "ACCEPTED_BY_PROVIDER", "DELIVERED", "FAILED", "CANCELLED", "SKIPPED_SETTLED"]
+        },
+        "retryCount": { "type": "integer" },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "dealId",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "channel",
+        "templateName",
+        "messagePreview",
+        "scheduledFor",
+        "status",
+        "retryCount",
+        "lastError",
+        "approvedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Outbound WhatsApp/SMS notification delivery log.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientPhone": { "type": "string", "maxLength": 32 },
+        "channel": { "type": "string", "enum": ["WHATSAPP_MOCK", "WHATSAPP_CLOUD"] },
+        "eventType": { "type": "string", "enum": ["PAYMENT_LINK", "PAYMENT_REMINDER", "DEAL_CONFIRMATION", "PAYMENT_RECEIPT", "REMINDER_CANCELLED"] },
+        "messageBody": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "providerMode": { "type": "string", "enum": ["MOCK", "LIVE"] },
+        "deliveryState": { "type": "string", "enum": ["QUEUED", "ACCEPTED_BY_PROVIDER", "DELIVERED", "FAILED"] },
+        "providerMessageId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "dealId",
+        "customerName",
+        "recipientPhone",
+        "channel",
+        "eventType",
+        "messageBody",
+        "providerMode",
+        "deliveryState",
+        "providerMessageId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerPromise": {
+      "title": "CustomerPromise",
+      "description": "Recorded customer commitment or payment promise.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "promiseText": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "promisedDate": { "type": "string", "maxLength": 32 },
+        "promisedAmountPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["OPEN", "KEPT", "BROKEN", "RESCHEDULED"] },
+        "source": { "type": "string", "enum": ["VOICE_EXTRACTION", "MANUAL", "AI_AGENT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "customerId",
+        "dealId",
+        "customerName",
+        "promiseText",
+        "promisedDate",
+        "promisedAmountPaise",
+        "status",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable financial, deal, webhook, and AI tool audit record.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "category": { "type": "string", "enum": ["DEAL", "PAYMENT", "REMINDER", "CUSTOMER", "AGENT_TOOL", "WEBHOOK", "AUTH", "OUTBOX"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantId",
+        "ownerUid",
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "category",
+        "action",
+        "entityType",
+        "entityId",
+        "summary",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile linking a user to their merchant workspace."
+    },
+    "/merchants/{merchantId}": {
+      "schema": { "$ref": "#/entities/Merchant" },
+      "description": "Merchant store configuration and settings owned by ownerUid."
+    },
+    "/merchants/{merchantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MerchantMember" },
+      "description": "Merchant staff directory and RBAC role assignments."
+    },
+    "/merchants/{merchantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Merchant-isolated customer memory records."
+    },
+    "/merchants/{merchantId}/deals/{dealId}": {
+      "schema": { "$ref": "#/entities/Deal" },
+      "description": "Voice-captured and manual B2C customer deals."
+    },
+    "/merchants/{merchantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Immutable payment link and webhook-verified payment ledger."
+    },
+    "/merchants/{merchantId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Scheduled follow-up reminders with approval and outbox states."
+    },
+    "/merchants/{merchantId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Outbound WhatsApp and SMS notification delivery logs."
+    },
+    "/merchants/{merchantId}/promises/{promiseId}": {
+      "schema": { "$ref": "#/entities/CustomerPromise" },
+      "description": "Customer commitments and promised payment dates."
+    },
+    "/merchants/{merchantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail for financial, deal, webhook, and AI actions."
+    }
+  }
+}

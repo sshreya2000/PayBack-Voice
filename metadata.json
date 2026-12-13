@@ -1,0 +1,6 @@
+{
+  "name": "PayBack Voice",
+  "description": "Speak the Deal. Remember the Promise. Recover the Payment. A voice-first AI B2C deal management, customer memory, and payment recovery platform for MSMEs.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

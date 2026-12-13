@@ -1,0 +1,752 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Primitive Helpers (Zero DB reads)
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ssshreya2000@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isMerchantOwner(merchantId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/merchants/$(merchantId)) &&
+        get(/databases/$(database)/documents/merchants/$(merchantId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegInt(val) {
+      return val is int && val >= 0;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (No existing() or diff() inside helpers)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'merchantId', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'merchantId', 'role', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isValidStr(data.email, 3, 160)
+        && isValidStr(data.displayName, 1, 120)
+        && isValidId(data.merchantId)
+        && data.role in ['MERCHANT_OWNER', 'MERCHANT_EMPLOYEE']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMerchant(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'storeName', 'businessCategory', 'phone', 'city',
+          'currency', 'timezone', 'quietHoursStart', 'quietHoursEnd',
+          'whatsappNotificationsEnabled', 'autoRemindersEnabled',
+          'onboardingCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'storeName', 'businessCategory', 'phone', 'city',
+          'currency', 'timezone', 'quietHoursStart', 'quietHoursEnd',
+          'whatsappNotificationsEnabled', 'autoRemindersEnabled',
+          'onboardingCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && isValidStr(data.storeName, 1, 120)
+        && data.businessCategory in ['FURNITURE', 'ELECTRONICS', 'APPLIANCES', 'RETAIL', 'OTHER']
+        && isValidStr(data.phone, 0, 32)
+        && isValidStr(data.city, 0, 80)
+        && data.currency == 'INR'
+        && isValidStr(data.timezone, 1, 64)
+        && isValidStr(data.quietHoursStart, 0, 10)
+        && isValidStr(data.quietHoursEnd, 0, 10)
+        && data.whatsappNotificationsEnabled is bool
+        && data.autoRemindersEnabled is bool
+        && data.onboardingCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMerchantMember(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'email', 'fullName', 'role',
+          'canApproveDeals', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'email', 'fullName', 'role',
+          'canApproveDeals', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidStr(data.email, 3, 160)
+        && isValidStr(data.fullName, 1, 100)
+        && data.role in ['MERCHANT_OWNER', 'MERCHANT_EMPLOYEE']
+        && data.canApproveDeals is bool
+        && data.status in ['ACTIVE', 'INVITED', 'REVOKED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'name', 'phone', 'email', 'address', 'notes',
+          'optedOutReminders', 'totalDealsCount', 'totalAgreedPaise', 'totalPaidPaise',
+          'outstandingPaise', 'lastPromiseText', 'lastPromiseDate', 'version',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'name', 'phone', 'email', 'address', 'notes',
+          'optedOutReminders', 'totalDealsCount', 'totalAgreedPaise', 'totalPaidPaise',
+          'outstandingPaise', 'lastPromiseText', 'lastPromiseDate', 'version',
+          'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidStr(data.name, 1, 120)
+        && isValidStr(data.phone, 0, 32)
+        && isValidStr(data.email, 0, 160)
+        && isValidStr(data.address, 0, 300)
+        && isValidStr(data.notes, 0, 1000)
+        && data.optedOutReminders is bool
+        && isNonNegInt(data.totalDealsCount)
+        && isNonNegInt(data.totalAgreedPaise)
+        && isNonNegInt(data.totalPaidPaise)
+        && isNonNegInt(data.outstandingPaise)
+        && isValidStr(data.lastPromiseText, 0, 300)
+        && isValidStr(data.lastPromiseDate, 0, 32)
+        && data.version is int && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMissingFields(listVal) {
+      return listVal is list
+        && listVal.size() <= 15
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 64));
+    }
+
+    function isValidDeal(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'customerId', 'customerName', 'customerPhone',
+          'productName', 'quantity', 'quotedPaise', 'agreedPaise', 'discountPaise',
+          'advanceMentionedPaise', 'verifiedPaidPaise', 'outstandingPaise', 'currency',
+          'status', 'offerExpiryDate', 'paymentDueDate', 'paymentTerms',
+          'additionalPromises', 'language', 'transcript', 'confidence', 'missingFields',
+          'source', 'voiceJobId', 'approvedByUid', 'version', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'customerId', 'customerName', 'customerPhone',
+          'productName', 'quantity', 'quotedPaise', 'agreedPaise', 'discountPaise',
+          'advanceMentionedPaise', 'verifiedPaidPaise', 'outstandingPaise', 'currency',
+          'status', 'offerExpiryDate', 'paymentDueDate', 'paymentTerms',
+          'additionalPromises', 'language', 'transcript', 'confidence', 'missingFields',
+          'source', 'voiceJobId', 'approvedByUid', 'version', 'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidStr(data.customerId, 0, 128)
+        && isValidStr(data.customerName, 1, 120)
+        && isValidStr(data.customerPhone, 0, 32)
+        && isValidStr(data.productName, 1, 200)
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 100000
+        && isNonNegInt(data.quotedPaise)
+        && isNonNegInt(data.agreedPaise)
+        && isNonNegInt(data.discountPaise)
+        && isNonNegInt(data.advanceMentionedPaise)
+        && isNonNegInt(data.verifiedPaidPaise)
+        && isNonNegInt(data.outstandingPaise)
+        && data.currency == 'INR'
+        && data.status in [
+          'DRAFT', 'PROCESSING', 'NEEDS_REVIEW', 'APPROVED', 'ACTIVE',
+          'PARTIALLY_PAID', 'OVERDUE', 'COMPLETED', 'REJECTED', 'CANCELLED'
+        ]
+        && isValidStr(data.offerExpiryDate, 0, 32)
+        && isValidStr(data.paymentDueDate, 0, 32)
+        && isValidStr(data.paymentTerms, 0, 500)
+        && isValidStr(data.additionalPromises, 0, 1000)
+        && isValidStr(data.language, 0, 40)
+        && isValidStr(data.transcript, 0, 4000)
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && isValidMissingFields(data.missingFields)
+        && data.source in ['VOICE', 'MANUAL']
+        && isValidStr(data.voiceJobId, 0, 128)
+        && isValidStr(data.approvedByUid, 0, 128)
+        && data.version is int && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'dealId', 'customerId', 'customerName',
+          'provider', 'providerEventId', 'paymentLinkId', 'paymentLinkUrl',
+          'amountPaise', 'currency', 'status', 'webhookVerified',
+          'webhookSignature', 'paymentMethod', 'expiresAt', 'settledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'dealId', 'customerId', 'customerName',
+          'provider', 'providerEventId', 'paymentLinkId', 'paymentLinkUrl',
+          'amountPaise', 'currency', 'status', 'webhookVerified',
+          'webhookSignature', 'paymentMethod', 'expiresAt', 'settledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.dealId)
+        && isValidStr(data.customerId, 0, 128)
+        && isValidStr(data.customerName, 1, 120)
+        && data.provider in ['MOCK_RAZORPAY', 'RAZORPAY_TEST', 'UPI_DIRECT']
+        && isValidStr(data.providerEventId, 0, 128)
+        && isValidStr(data.paymentLinkId, 0, 128)
+        && isValidStr(data.paymentLinkUrl, 0, 400)
+        && data.amountPaise is int && data.amountPaise > 0
+        && data.currency == 'INR'
+        && data.status in ['LINK_CREATED', 'PENDING', 'PAID', 'PARTIAL', 'FAILED', 'EXPIRED', 'REFUNDED']
+        && data.webhookVerified is bool
+        && isValidStr(data.webhookSignature, 0, 200)
+        && isValidStr(data.paymentMethod, 0, 64)
+        && isValidStr(data.expiresAt, 0, 64)
+        && isValidStr(data.settledAt, 0, 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'dealId', 'customerId', 'customerName',
+          'customerPhone', 'channel', 'templateName', 'messagePreview',
+          'scheduledFor', 'status', 'retryCount', 'lastError', 'approvedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'dealId', 'customerId', 'customerName',
+          'customerPhone', 'channel', 'templateName', 'messagePreview',
+          'scheduledFor', 'status', 'retryCount', 'lastError', 'approvedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.dealId)
+        && isValidStr(data.customerId, 0, 128)
+        && isValidStr(data.customerName, 1, 120)
+        && isValidStr(data.customerPhone, 0, 32)
+        && data.channel in ['WHATSAPP_MOCK', 'WHATSAPP_CLOUD', 'SMS_MOCK']
+        && isValidStr(data.templateName, 1, 80)
+        && isValidStr(data.messagePreview, 1, 1000)
+        && isValidStr(data.scheduledFor, 1, 64)
+        && data.status in [
+          'PENDING_APPROVAL', 'SCHEDULED', 'QUEUED_OUTBOX', 'ACCEPTED_BY_PROVIDER',
+          'DELIVERED', 'FAILED', 'CANCELLED', 'SKIPPED_SETTLED'
+        ]
+        && data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 5
+        && isValidStr(data.lastError, 0, 300)
+        && isValidStr(data.approvedByUid, 0, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationLog(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'dealId', 'customerName', 'recipientPhone',
+          'channel', 'eventType', 'messageBody', 'providerMode', 'deliveryState',
+          'providerMessageId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'dealId', 'customerName', 'recipientPhone',
+          'channel', 'eventType', 'messageBody', 'providerMode', 'deliveryState',
+          'providerMessageId', 'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidStr(data.dealId, 0, 128)
+        && isValidStr(data.customerName, 1, 120)
+        && isValidStr(data.recipientPhone, 0, 32)
+        && data.channel in ['WHATSAPP_MOCK', 'WHATSAPP_CLOUD']
+        && data.eventType in [
+          'PAYMENT_LINK', 'PAYMENT_REMINDER', 'DEAL_CONFIRMATION',
+          'PAYMENT_RECEIPT', 'REMINDER_CANCELLED'
+        ]
+        && isValidStr(data.messageBody, 1, 1200)
+        && data.providerMode in ['MOCK', 'LIVE']
+        && data.deliveryState in ['QUEUED', 'ACCEPTED_BY_PROVIDER', 'DELIVERED', 'FAILED']
+        && isValidStr(data.providerMessageId, 0, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromise(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'customerId', 'dealId', 'customerName',
+          'promiseText', 'promisedDate', 'promisedAmountPaise', 'status', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'customerId', 'dealId', 'customerName',
+          'promiseText', 'promisedDate', 'promisedAmountPaise', 'status', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.customerId)
+        && isValidStr(data.dealId, 0, 128)
+        && isValidStr(data.customerName, 1, 120)
+        && isValidStr(data.promiseText, 1, 500)
+        && isValidStr(data.promisedDate, 0, 32)
+        && isNonNegInt(data.promisedAmountPaise)
+        && data.status in ['OPEN', 'KEPT', 'BROKEN', 'RESCHEDULED']
+        && data.source in ['VOICE_EXTRACTION', 'MANUAL', 'AI_AGENT']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, merchantId) {
+      return data.keys().hasAll([
+          'merchantId', 'ownerUid', 'actorUid', 'actorEmail', 'actorRole',
+          'category', 'action', 'entityType', 'entityId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'ownerUid', 'actorUid', 'actorEmail', 'actorRole',
+          'category', 'action', 'entityType', 'entityId', 'summary', 'createdAt'
+        ])
+        && data.merchantId == merchantId
+        && data.ownerUid == request.auth.uid
+        && data.actorUid == request.auth.uid
+        && isValidStr(data.actorEmail, 0, 160)
+        && isValidStr(data.actorRole, 1, 40)
+        && data.category in ['DEAL', 'PAYMENT', 'REMINDER', 'CUSTOMER', 'AGENT_TOOL', 'WEBHOOK', 'AUTH', 'OUTBOX']
+        && isValidStr(data.action, 1, 120)
+        && isValidStr(data.entityType, 1, 64)
+        && isValidStr(data.entityId, 0, 128)
+        && isValidStr(data.summary, 1, 500)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // System Admins (Read-only lookup; managed out-of-band)
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // Connection Test Doc (Read-only connectivity probe)
+    // =========================================================================
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // User Profiles (PII Strictly Isolated to Owner or Admin)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().merchantId == uid
+        && incoming().role == 'MERCHANT_OWNER'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && incoming().merchantId == existing().merchantId
+        && incoming().role == existing().role
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Merchant Workspaces & Tenant-Isolated Subcollections
+    // =========================================================================
+    match /merchants/{merchantId} {
+      allow get: if isValidId(merchantId) && (
+        isOwner(merchantId) ||
+        (isSignedIn() && resource != null && resource.data.ownerUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(merchantId)
+        && merchantId == request.auth.uid
+        && isValidMerchant(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(merchantId)
+        && isValidMerchant(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'storeName', 'businessCategory', 'phone', 'city', 'timezone',
+              'quietHoursStart', 'quietHoursEnd', 'whatsappNotificationsEnabled',
+              'autoRemindersEnabled', 'onboardingCompleted', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // -----------------------------------------------------------------------
+      // Staff Members
+      // -----------------------------------------------------------------------
+      match /members/{memberId} {
+        allow get: if isValidId(merchantId) && isValidId(memberId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(memberId)
+          && isValidMerchantMember(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(memberId)
+          && isValidMerchantMember(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'role', 'canApproveDeals', 'status', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(merchantId) && isValidId(memberId) && (isMerchantOwner(merchantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Customers (Customer Memory)
+      // -----------------------------------------------------------------------
+      match /customers/{customerId} {
+        allow get: if isValidId(merchantId) && isValidId(customerId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(customerId)
+          && isValidCustomer(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(customerId)
+          && isValidCustomer(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              incoming().version == existing().version + 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'email', 'address', 'notes', 'optedOutReminders',
+                'totalDealsCount', 'totalAgreedPaise', 'totalPaidPaise', 'outstandingPaise',
+                'lastPromiseText', 'lastPromiseDate', 'version', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Deals (With Terminal State Locking & Optimistic Locking)
+      // -----------------------------------------------------------------------
+      match /deals/{dealId} {
+        allow get: if isValidId(merchantId) && isValidId(dealId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(dealId)
+          && isValidDeal(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(dealId)
+          && isValidDeal(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              !(existing().status in ['COMPLETED', 'REJECTED', 'CANCELLED']) &&
+              incoming().version == existing().version + 1 &&
+              (
+                // Action: Review / Edit / Approve / Reject / Cancel Deal
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'customerId', 'customerName', 'customerPhone', 'productName', 'quantity',
+                  'quotedPaise', 'agreedPaise', 'discountPaise', 'advanceMentionedPaise',
+                  'outstandingPaise', 'status', 'offerExpiryDate', 'paymentDueDate',
+                  'paymentTerms', 'additionalPromises', 'missingFields', 'approvedByUid',
+                  'version', 'updatedAt'
+                ]) ||
+                // Action: Record Verified Payment Settlement on Deal
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'verifiedPaidPaise', 'outstandingPaise', 'status', 'version', 'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Payments (Immutable Financial Ledger; Requires Existing Parent Deal)
+      // -----------------------------------------------------------------------
+      match /payments/{paymentId} {
+        allow get: if isValidId(merchantId) && isValidId(paymentId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId)
+          && exists(/databases/$(database)/documents/merchants/$(merchantId)/deals/$(incoming().dealId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().dealId == existing().dealId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              (
+                // Action: Webhook Settlement from Link Created / Pending
+                (
+                  existing().status in ['LINK_CREATED', 'PENDING'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'webhookVerified', 'webhookSignature', 'providerEventId',
+                    'paymentMethod', 'settledAt', 'updatedAt'
+                  ])
+                ) ||
+                // Action: Refund a Paid Transaction
+                (
+                  existing().status == 'PAID' &&
+                  incoming().status == 'REFUNDED' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                )
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Reminders (Requires Existing Parent Deal)
+      // -----------------------------------------------------------------------
+      match /reminders/{reminderId} {
+        allow get: if isValidId(merchantId) && isValidId(reminderId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(reminderId)
+          && isValidReminder(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId)
+          && exists(/databases/$(database)/documents/merchants/$(merchantId)/deals/$(incoming().dealId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(reminderId)
+          && isValidReminder(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().dealId == existing().dealId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              !(existing().status in ['DELIVERED', 'CANCELLED', 'SKIPPED_SETTLED']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'scheduledFor', 'messagePreview', 'status', 'retryCount',
+                'lastError', 'approvedByUid', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Notifications Outbox & Delivery Log
+      // -----------------------------------------------------------------------
+      match /notifications/{notifId} {
+        allow get: if isValidId(merchantId) && isValidId(notifId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(notifId)
+          && isValidNotificationLog(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(notifId)
+          && isValidNotificationLog(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'deliveryState', 'providerMessageId', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Customer Promises
+      // -----------------------------------------------------------------------
+      match /promises/{promiseId} {
+        allow get: if isValidId(merchantId) && isValidId(promiseId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(promiseId)
+          && isValidPromise(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(promiseId)
+          && isValidPromise(incoming(), merchantId)
+          && incoming().merchantId == existing().merchantId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().customerId == existing().customerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isMerchantOwner(merchantId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'promiseText', 'promisedDate', 'promisedAmountPaise', 'status', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Audit Logs (Strictly Append-Only & Immutable)
+      // -----------------------------------------------------------------------
+      match /auditLogs/{logId} {
+        allow get: if isValidId(merchantId) && isValidId(logId) && (isMerchantOwner(merchantId) || isAdmin());
+        allow list: if isValidId(merchantId) && ((isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(merchantId)
+          && isValidId(logId)
+          && isValidAuditLog(incoming(), merchantId)
+          && incoming().createdAt == request.time
+          && isMerchantOwner(merchantId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

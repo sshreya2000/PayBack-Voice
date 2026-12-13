@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payback_voice
+      POSTGRES_USER: payback_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payback_user -d payback_voice"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 100% Free Open-Source SMTP Server + Web Inbox UI (http://localhost:8025)
+  # Use SMTP_HOST=mailpit, SMTP_PORT=1025 for zero-cost email testing without paid APIs
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      APP_ENV: ${APP_ENV:-cloud}
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/gcp-key.json
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/payback_voice}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-payback_user}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-local_dev_change_me}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-gcs}
+      GCS_BUCKET_NAME: ${GCS_BUCKET_NAME:-}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-upi-direct}
+      MERCHANT_UPI_ID: ${MERCHANT_UPI_ID:-store@okaxis}
+      NOTIFICATION_PROVIDER: ${NOTIFICATION_PROVIDER:-whatsapp-link}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_DEFAULT_CHAT_ID: ${TELEGRAM_DEFAULT_CHAT_ID:-}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-./.env.example}:/secrets/gcp-key.json:ro
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-agent:
+    build:
+      context: ./ai-agent
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      BACKEND_API_URL: http://backend:8080
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+    ports:
+      - "8090:8090"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:

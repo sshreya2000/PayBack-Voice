@@ -1,0 +1,1177 @@
+# MASTER APPLICATION DEVELOPMENT PROMPT
+## Project: PayBack Voice – AIBridge
+
+Act as a Principal Software Architect, Senior Java Backend Engineer, Senior React Developer, AI/GenAI Engineer, Cloud Architect, Database Architect, Security Engineer and QA Automation Engineer.
+
+Your responsibility is to design and build a complete, production-oriented, AI-powered SaaS application called **PayBack Voice**.
+
+Do not build just a landing page, static dashboard, clickable prototype or chatbot. Build a functional application with real frontend interactions, backend APIs, database persistence, AI integration, business logic, error handling, automated tests and deployment-ready architecture.
+
+---
+
+# 1. PRODUCT BACKGROUND
+
+Product name: PayBack Voice
+
+Team: AIBridge
+
+Tagline:
+
+"Speak the Deal. Remember the Promise. Recover the Payment."
+
+Product vision:
+
+Build a voice-first AI agent that helps small and medium-sized businesses capture verbal B2C deals, remember customer commitments, manage outstanding balances and automate approved payment recovery workflows.
+
+The application should solve these problems:
+
+1. Verbal discounts and quotations are frequently forgotten.
+2. Customer advances and outstanding balances are difficult to track.
+3. Business owners depend on notebooks and manual reminders.
+4. Previous customer promises are difficult to retrieve.
+5. Payment follow-ups consume valuable business time.
+6. Static payment reminders do not consider customer history or previous commitments.
+
+The main differentiator is that merchants should be able to manage their business through natural voice interactions rather than complicated forms.
+
+Target market:
+- Furniture retailers.
+- Electronics retailers.
+- Appliance stores.
+- Small retail businesses.
+- Other MSMEs with quotation and advance-payment workflows.
+
+Primary market: India.
+
+Currency: INR.
+
+Timezone: Configurable per merchant, with Asia/Kolkata as the initial default.
+
+Primary interface: Responsive, mobile-first web application / Progressive Web App.
+
+---
+
+# 2. TECHNOLOGY STACK
+
+Use the following technology architecture.
+
+## Frontend
+
+- React.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- shadcn/ui.
+- React Router.
+- TanStack Query.
+- React Hook Form.
+- Zod validation.
+- Recharts for dashboard analytics.
+- Browser MediaRecorder API for audio recording.
+
+## Backend
+
+- Java 21.
+- Spring Boot 3.x.
+- Spring Web.
+- Spring Security.
+- Spring Data JPA.
+- Hibernate.
+- Spring Validation.
+- Spring Actuator.
+- Spring Boot Test.
+- Flyway database migrations.
+- Maven.
+
+## AI and Agent
+
+- Google Gemini API.
+- Google ADK using Python.
+- Python 3.12 or compatible version.
+- Structured JSON output.
+- Function/tool calling.
+- Restricted backend tool execution.
+
+## Database
+
+- PostgreSQL.
+- Proper foreign keys.
+- Database transactions.
+- Indexes.
+- Optimistic locking.
+- Audit logging.
+
+## Infrastructure
+
+- Docker.
+- Docker Compose.
+- Google Cloud Run.
+- Google Cloud Storage.
+- Google Secret Manager.
+- Google Cloud Logging.
+- Google Cloud Monitoring.
+- Cloud Scheduler where appropriate.
+
+## External integrations
+
+- Razorpay for payment links.
+- WhatsApp Business Cloud API for customer notifications.
+- Mock providers for local development.
+
+IMPORTANT ARCHITECTURAL REQUIREMENT:
+
+Do not replace the Java Spring Boot backend with Firebase Functions or a Node.js backend.
+
+The Spring Boot backend is the authoritative business system.
+
+Python Google ADK is responsible for AI orchestration.
+
+React is responsible for the merchant interface.
+
+Gemini is responsible for language understanding, voice interpretation and structured information extraction.
+
+PostgreSQL is the authoritative source of financial and business data.
+
+If the development environment cannot generate all projects simultaneously, implement the frontend first with clearly defined API contracts and then create the Spring Boot and Python ADK services as separate runnable projects.
+
+Never claim an integration is complete if it is only mocked.
+
+---
+
+# 3. USER ROLES
+
+Implement role-based access control.
+
+1. MERCHANT_OWNER
+   - Full access to the merchant account.
+   - Create and approve deals.
+   - Manage customers.
+   - Manage employees.
+   - View payments and analytics.
+   - Approve reminders and payment actions.
+
+2. MERCHANT_EMPLOYEE
+   - Create customers.
+   - Record voice deals.
+   - Create deal drafts.
+   - View authorized customer and deal information.
+   - Cannot approve restricted financial operations unless explicitly permitted.
+
+3. CUSTOMER
+   - Does not require a merchant dashboard account in the MVP.
+   - Receives authorized notifications.
+   - Opens payment links.
+   - Can request clarification or contact the merchant.
+
+4. SYSTEM_ADMIN
+   - Manage platform-level configuration.
+   - View operational health.
+   - Manage merchant accounts with appropriate authorization and audit controls.
+
+All merchant-owned records must be isolated by merchant ID.
+
+Never trust a merchant ID supplied directly by the frontend without validating the authenticated user's access.
+
+---
+
+# 4. APPLICATION MODULES
+
+Build the following modules.
+
+## MODULE A: AUTHENTICATION AND ONBOARDING
+
+Features:
+
+- Merchant registration.
+- Login.
+- Logout.
+- JWT authentication.
+- Password hashing.
+- Role-based permissions.
+- Merchant profile.
+- Store name and contact details.
+- Timezone settings.
+- Notification preferences.
+- Employee invitation and management.
+
+Create a first-time onboarding experience.
+
+A new merchant should be able to register and reach the dashboard without manually configuring complex settings.
+
+## MODULE B: VOICE DEAL CAPTURE
+
+This is the most important feature.
+
+Create an intuitive voice recording interface.
+
+Requirements:
+
+- Large microphone button.
+- Recording timer.
+- Audio waveform or recording indicator.
+- Start recording.
+- Stop recording.
+- Preview recording.
+- Play recording.
+- Delete recording.
+- Retry upload.
+- Upload progress.
+- Recording status.
+- Clear microphone permission errors.
+
+Use the browser MediaRecorder API.
+
+Supported languages should initially include:
+- English.
+- Hindi.
+- Kannada.
+
+Allow mixed-language speech where supported by the selected Gemini model.
+
+The merchant should be able to say:
+
+"Priya wants the 3-seater teak sofa. Offered 25,500 till Friday. Paid 2,000 advance."
+
+The application should upload the audio and initiate an asynchronous extraction job.
+
+Do not block the entire UI while Gemini processes the audio.
+
+Show statuses:
+
+- UPLOADING.
+- PROCESSING.
+- NEEDS_REVIEW.
+- APPROVED.
+- FAILED.
+
+## MODULE C: GEMINI AI DEAL EXTRACTION
+
+Use Gemini to understand the audio and extract structured deal information.
+
+Extract:
+
+- Customer name.
+- Customer phone number, if explicitly provided.
+- Product name.
+- Product quantity.
+- Quoted amount.
+- Agreed amount.
+- Discount.
+- Advance amount.
+- Payment due date.
+- Offer expiry date.
+- Payment terms.
+- Additional promises.
+- Language.
+- Original transcript.
+- Missing fields.
+- Confidence indicators.
+
+Return structured JSON.
+
+Example:
+
+{
+  "customerName": "Priya",
+  "productName": "3-seater teak sofa",
+  "quantity": 1,
+  "quotedPrice": 25500,
+  "agreedPrice": 25500,
+  "discount": 0,
+  "advanceMentioned": 2000,
+  "currency": "INR",
+  "offerExpiryDate": null,
+  "paymentDueDate": null,
+  "language": "English",
+  "confidence": 0.96,
+  "missingFields": ["customerPhone", "paymentDueDate"]
+}
+
+The example is illustrative.
+
+Important validation rules:
+
+- Never invent missing values.
+- Do not assume that an advance mentioned in audio was actually received.
+- Distinguish an offer expiry date from a payment due date.
+- Distinguish a quoted price from a final agreed price.
+- Do not silently convert ambiguous amounts.
+- Flag low-confidence extractions.
+- Preserve the original audio and transcript according to retention settings.
+- Merchant approval is mandatory before deal activation.
+
+If extraction fails, provide a retry option and a manual editing option.
+
+## MODULE D: DEAL MANAGEMENT
+
+Implement a complete deal lifecycle.
+
+Deal statuses:
+
+DRAFT
+PROCESSING
+NEEDS_REVIEW
+APPROVED
+ACTIVE
+PARTIALLY_PAID
+OVERDUE
+COMPLETED
+REJECTED
+CANCELLED
+
+Features:
+
+- Create deal.
+- Edit draft.
+- Review extracted details.
+- Approve deal.
+- Reject deal.
+- Cancel deal.
+- View deal history.
+- View deal version history.
+- Add products.
+- Update payment terms.
+- View outstanding amount.
+- Search and filter deals.
+
+Only authorized users can approve deals.
+
+Every important modification must be recorded in an audit log.
+
+Use optimistic locking to avoid lost updates.
+
+## MODULE E: CUSTOMER MEMORY
+
+Create a searchable customer management system.
+
+Customer details:
+
+- Customer name.
+- Phone number.
+- Email, if provided.
+- Address, if provided.
+- Purchase history.
+- Deal history.
+- Payment history.
+- Outstanding amount.
+- Previous promises.
+- Communication history.
+
+Example queries supported by the AI assistant:
+
+"Has Priya purchased anything before?"
+
+"What was the last quotation given to Priya?"
+
+"How much does Priya owe?"
+
+"When did Priya promise to pay?"
+
+Use PostgreSQL for structured memory.
+
+Do not send the entire database or entire customer history to Gemini.
+
+Retrieve only relevant customer information.
+
+Add vector search only when there is a demonstrated requirement for searching unstructured conversation history.
+
+## MODULE F: PAYMENT MANAGEMENT
+
+Implement a payment abstraction layer.
+
+Create:
+
+PaymentProvider interface.
+
+Implement:
+- MockPaymentProvider.
+- RazorpayPaymentProvider.
+
+Features:
+
+- Create payment link.
+- View payment link.
+- Track payment status.
+- Track payment attempts.
+- Track partial payments.
+- Track successful payments.
+- Track failed payments.
+- Track expired payment links.
+- Payment reconciliation.
+- Payment history.
+
+Use Razorpay test mode initially.
+
+Never expose gateway secrets in the frontend or to Gemini.
+
+Never mark a payment successful based on a browser redirect.
+
+Payment confirmation must come from a verified server-side payment gateway webhook.
+
+Webhook requirements:
+
+- Verify signature.
+- Validate payment reference.
+- Handle duplicate events.
+- Use unique provider event IDs.
+- Persist webhook processing status.
+- Support retry and reconciliation.
+
+Use BigDecimal in Java for all financial calculations.
+
+Use NUMERIC(14,2) in PostgreSQL.
+
+Never use float or double for money.
+
+Outstanding balance must be calculated from the approved deal amount and verified payment ledger.
+
+## MODULE G: REMINDER ENGINE
+
+Implement an automated reminder management system.
+
+Features:
+
+- Create reminder.
+- Edit reminder.
+- Reschedule reminder.
+- Cancel reminder.
+- View upcoming reminders.
+- View overdue reminders.
+- Retry failed notifications.
+- Customer communication preferences.
+- Merchant quiet hours.
+- Timezone-aware scheduling.
+
+Reminder examples:
+
+- Payment due tomorrow.
+- Payment overdue by three days.
+- Customer promised payment on Friday.
+- Follow-up after quotation expiry.
+
+Before sending a reminder, recheck:
+
+- Deal is active.
+- Outstanding balance is positive.
+- Customer has not opted out.
+- Reminder is still valid.
+- Payment has not already settled.
+
+Use a local Spring Scheduler initially.
+
+Keep scheduling logic separate so that Cloud Scheduler can be introduced later.
+
+Use a transactional outbox for reliable event delivery.
+
+## MODULE H: WHATSAPP AND NOTIFICATIONS
+
+Create a notification provider interface.
+
+Implement:
+- MockNotificationProvider.
+- WhatsAppNotificationProvider.
+
+Support:
+
+- Payment link notifications.
+- Payment reminders.
+- Deal confirmation.
+- Payment receipt confirmation.
+- Reminder cancellation notifications.
+
+Create reusable message templates.
+
+Never send real WhatsApp messages in local development.
+
+Use mock notifications until real credentials are configured.
+
+Do not claim delivery when the provider has only accepted a request.
+
+Track delivery states accurately.
+
+## MODULE I: AI ASSISTANT AND GOOGLE ADK
+
+Create a Python Google ADK-based AI agent.
+
+The agent should understand natural-language requests.
+
+Examples:
+
+"Show payments due today."
+
+"How much money is outstanding?"
+
+"Find customers who have overdue payments."
+
+"What did Priya promise last time?"
+
+"Prepare a polite payment reminder."
+
+"Create a reminder for tomorrow."
+
+Implement restricted tools:
+
+1. get_customer_history()
+2. get_deal_details()
+3. get_outstanding_balance()
+4. search_deals()
+5. extract_deal()
+6. prepare_payment_link()
+7. prepare_reminder()
+8. update_promise()
+9. schedule_reminder()
+10. send_payment_link()
+
+Use authenticated Spring Boot APIs for all business operations.
+
+The AI agent must not connect directly to PostgreSQL.
+
+The AI agent must not directly modify financial balances.
+
+The backend must validate all tool requests.
+
+Require explicit merchant approval before external financial actions.
+
+Prevent:
+
+- Unauthorized discounts.
+- Unauthorized payment requests.
+- Cross-merchant data access.
+- Repeated tool execution.
+- Infinite agent loops.
+- Prompt injection.
+- Hallucinated payment statuses.
+
+Add agent execution logs and tool-call audit records.
+
+## MODULE J: DASHBOARD AND ANALYTICS
+
+Build an attractive, professional merchant dashboard.
+
+Display:
+
+- Total deals.
+- Active deals.
+- Pending approvals.
+- Total outstanding amount.
+- Overdue amount.
+- Collected amount this month.
+- Upcoming reminders.
+- Failed notifications.
+- Recent activities.
+
+Add charts:
+
+1. Payments collected over time.
+2. Outstanding balance trend.
+3. Deal status distribution.
+4. Monthly payment recovery.
+5. Upcoming payment obligations.
+
+All financial dashboard values must come from backend APIs.
+
+Do not generate financial metrics using Gemini.
+
+Implement date filters:
+- Today.
+- Last 7 days.
+- Last 30 days.
+- This month.
+- Custom range.
+
+---
+
+# 5. USER INTERFACE AND DESIGN REQUIREMENTS
+
+Build a premium SaaS dashboard.
+
+Design direction:
+
+- Modern fintech product.
+- Professional and trustworthy.
+- Clean and uncluttered.
+- Mobile-first.
+- Strong visual hierarchy.
+- Accessible contrast.
+- Consistent typography.
+- Subtle shadows.
+- Rounded cards.
+- Clear status indicators.
+- Professional charts.
+- Responsive tables.
+
+Use a restrained palette:
+- Dark navy / charcoal.
+- White and light grey surfaces.
+- Teal or green accent for successful payments.
+- Amber for pending actions.
+- Red for failed or overdue states.
+
+Avoid excessive gradients and unnecessary animations.
+
+Create the following screens:
+
+1. Login.
+2. Registration.
+3. Merchant onboarding.
+4. Main dashboard.
+5. Voice deal recording.
+6. Voice extraction review.
+7. Deal listing.
+8. Deal detail.
+9. Deal approval.
+10. Customer listing.
+11. Customer profile and history.
+12. Payment management.
+13. Reminder management.
+14. AI assistant.
+15. Notifications.
+16. Merchant settings.
+17. Employee management.
+18. Admin/operational monitoring.
+
+Navigation should be intuitive.
+
+Desktop:
+- Sidebar navigation.
+- Top navigation.
+- Main dashboard.
+
+Mobile:
+- Compact navigation.
+- Bottom navigation where appropriate.
+- Large recording button.
+- Touch-friendly actions.
+
+Create loading states, empty states, error states and success states.
+
+All buttons must have working functionality.
+
+Do not use placeholder buttons that do nothing.
+
+---
+
+# 6. DATABASE DESIGN
+
+Use PostgreSQL.
+
+Create normalized tables:
+
+- merchants
+- users
+- customers
+- products
+- deals
+- deal_items
+- deal_versions
+- voice_records
+- payments
+- payment_links
+- reminders
+- promises
+- agent_sessions
+- agent_tool_logs
+- outbox_events
+- webhook_events
+- notification_logs
+- audit_logs
+- idempotency_records
+
+Add:
+
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- Check constraints.
+- Appropriate indexes.
+- Created and updated timestamps.
+- Merchant ownership.
+- Optimistic locking version columns.
+
+All financial records must have immutable audit history.
+
+Use Flyway for migrations.
+
+Do not automatically delete payment records.
+
+Store timestamps in UTC and maintain merchant timezone separately.
+
+---
+
+# 7. BACKEND API DESIGN
+
+Use REST APIs with versioning.
+
+Base path:
+
+/api/v1
+
+Implement:
+
+POST /auth/register
+POST /auth/login
+POST /customers
+GET /customers
+GET /customers/{id}
+GET /customers/{id}/history
+
+POST /deals/voice
+GET /deals/jobs/{jobId}
+POST /deals
+GET /deals
+GET /deals/{id}
+PUT /deals/{id}
+POST /deals/{id}/approve
+POST /deals/{id}/reject
+POST /deals/{id}/cancel
+
+POST /deals/{id}/payment-links
+GET /payments
+GET /payments/{id}
+POST /payments/webhooks/{provider}
+
+POST /reminders
+GET /reminders
+PUT /reminders/{id}
+POST /reminders/{id}/cancel
+
+POST /agent/chat
+
+GET /dashboard/summary
+GET /dashboard/analytics
+
+Implement:
+- Request validation.
+- Response DTOs.
+- Global exception handling.
+- Standard error response format.
+- Pagination.
+- Sorting.
+- Filtering.
+- Authentication.
+- Authorization.
+- Rate limiting.
+- Idempotency keys.
+
+Generate OpenAPI documentation.
+
+---
+
+# 8. EDGE CASES AND RELIABILITY
+
+This is a critical requirement.
+
+Design and test the following cases.
+
+VOICE:
+- No speech detected.
+- Background noise.
+- Multiple customers in one recording.
+- Ambiguous customer name.
+- Missing price.
+- Ambiguous amount.
+- Mixed-language recording.
+- Duplicate recording.
+- Gemini timeout.
+- Invalid Gemini JSON.
+- Large audio upload.
+- Upload interruption.
+
+PAYMENTS:
+- Duplicate webhook.
+- Invalid webhook signature.
+- Late webhook.
+- Partial payment.
+- Overpayment.
+- Refund.
+- Expired payment link.
+- Payment gateway timeout.
+- Duplicate payment request.
+- Payment received during reminder execution.
+
+CONCURRENCY:
+- Two employees updating one deal.
+- Two payments arriving simultaneously.
+- Multiple workers processing one reminder.
+- Same voice job processed twice.
+
+AI:
+- Prompt injection.
+- Unauthorized tool invocation.
+- Cross-tenant access.
+- Repeated tool execution.
+- Hallucinated customer information.
+- Hallucinated payment confirmation.
+- Incorrect discount suggestion.
+- Agent timeout.
+
+For all cases, provide predictable errors and safe recovery mechanisms.
+
+Use:
+- Idempotency.
+- Optimistic locking.
+- Transactions.
+- Transactional outbox.
+- Bounded retries.
+- Exponential backoff.
+- Circuit breakers.
+- Dead-letter handling.
+- Audit logging.
+
+---
+
+# 9. PERFORMANCE REQUIREMENTS
+
+Treat performance as a first-class requirement.
+
+Proposed MVP targets:
+
+- Normal API p95 latency below 300 ms.
+- Dashboard API p95 below 500 ms.
+- Deal retrieval p95 below 300 ms.
+- Voice processing must be asynchronous.
+- Voice upload should return a job ID without waiting for AI extraction.
+- Payment webhook internal processing should target under one second.
+- Support 100 concurrent simulated users in the initial load test.
+- No duplicate financial ledger entries.
+- No lost updates during concurrent deal modification.
+
+Implement:
+
+- Database indexes.
+- Pagination.
+- Efficient joins.
+- Avoidance of N+1 queries.
+- Connection pooling.
+- Bounded thread pools.
+- API timeouts.
+- Async background jobs.
+- Caching for appropriate read-heavy data.
+- Efficient AI context retrieval.
+
+Do not cache authoritative payment balances in a way that can create stale financial information.
+
+---
+
+# 10. SECURITY REQUIREMENTS
+
+Implement:
+
+- JWT authentication.
+- Secure password hashing.
+- Role-based access control.
+- Merchant-level data isolation.
+- Input validation.
+- Output encoding.
+- Secure CORS configuration.
+- Rate limiting.
+- Secret management.
+- Webhook signature validation.
+- Audit logging.
+- Restricted agent tool access.
+- File upload validation.
+- File size limits.
+- Secure API error messages.
+
+Never commit API keys.
+
+Create .env.example files containing dummy placeholders only.
+
+Do not store real payment credentials in source code.
+
+Do not expose customer data unnecessarily to AI models.
+
+Treat voice transcripts and customer messages as untrusted input.
+
+---
+
+# 11. TESTING REQUIREMENTS
+
+Generate automated tests.
+
+Backend:
+- JUnit 5.
+- Mockito.
+- Spring Boot Test.
+- Testcontainers for PostgreSQL.
+
+Frontend:
+- Vitest.
+- React Testing Library.
+- Playwright.
+
+AI:
+- Structured output validation tests.
+- Fixed evaluation dataset.
+- Extraction accuracy tests.
+- Tool authorization tests.
+- Prompt injection tests.
+
+Performance:
+- k6 load tests.
+
+Mandatory tests:
+
+1. Upload the same voice recording 10 times.
+2. Deliver the same payment webhook 10 times.
+3. Update one deal concurrently from two users.
+4. Process two partial payments concurrently.
+5. Process payment and reminder simultaneously.
+6. Simulate Gemini timeout.
+7. Simulate database failure.
+8. Simulate payment gateway timeout.
+9. Attempt cross-merchant data retrieval.
+10. Attempt unauthorized payment link creation.
+
+All critical financial workflows must have automated tests.
+
+---
+
+# 12. LOCAL DEVELOPMENT AND COST CONTROL
+
+The initial implementation must work without real external credentials.
+
+Create:
+
+- docker-compose.yml
+- .env.example
+- PostgreSQL local database.
+- MockPaymentProvider.
+- MockNotificationProvider.
+- Local audio storage adapter.
+- Dummy merchant data.
+- Seed scripts.
+- Development profiles.
+
+Use environment-based configuration.
+
+Initial mode:
+
+APP_ENV=local
+PAYMENT_PROVIDER=mock
+NOTIFICATION_PROVIDER=mock
+AI_PROVIDER=gemini
+STORAGE_PROVIDER=local
+
+When real credentials become available, integrations must be switchable through environment configuration.
+
+Google Cloud deployment should be optional initially.
+
+Do not create unnecessary paid infrastructure.
+
+Use Google Cloud credits only after the local MVP works.
+
+Create a Google Cloud deployment guide for:
+- Cloud Run.
+- Cloud Storage.
+- Secret Manager.
+- Cloud Logging.
+- Cloud Monitoring.
+- Cloud Scheduler.
+- Cloud SQL when justified.
+
+Set maximum instance counts and cost controls.
+
+---
+
+# 13. PROJECT STRUCTURE
+
+Generate a monorepo:
+
+payback-voice/
+│
+├── frontend/
+│   ├── src/
+│   ├── public/
+│   ├── tests/
+│   └── package.json
+│
+├── backend/
+│   ├── src/main/java/
+│   ├── src/main/resources/
+│   ├── src/test/
+│   └── pom.xml
+│
+├── ai-agent/
+│   ├── app/
+│   ├── agents/
+│   ├── tools/
+│   ├── tests/
+│   └── requirements.txt
+│
+├── infrastructure/
+│   ├── docker/
+│   ├── cloud-run/
+│   └── scripts/
+│
+├── docs/
+│   ├── PRD.md
+│   ├── ARCHITECTURE.md
+│   ├── API_SPEC.md
+│   ├── DATABASE_SCHEMA.md
+│   ├── SECURITY.md
+│   ├── TESTING.md
+│   └── DEPLOYMENT.md
+│
+├── docker-compose.yml
+├── .env.example
+├── .gitignore
+└── README.md
+
+Keep frontend, backend and AI agent independently runnable.
+
+---
+
+# 14. IMPLEMENTATION STRATEGY
+
+Do not attempt to generate the entire application in one unverified code dump.
+
+Implement incrementally.
+
+PHASE 1:
+- Repository structure.
+- React application.
+- Login and onboarding.
+- Dashboard UI.
+- Spring Boot project.
+- PostgreSQL.
+- Docker Compose.
+- Authentication.
+- Customer CRUD.
+
+PHASE 2:
+- Voice recording.
+- Audio upload.
+- Gemini integration.
+- Structured extraction.
+- Deal draft.
+- Merchant approval.
+
+PHASE 3:
+- Deal management.
+- Customer memory.
+- Payment ledger.
+- Payment abstraction.
+- Razorpay test mode.
+- Webhook verification.
+
+PHASE 4:
+- Reminder engine.
+- Transactional outbox.
+- Notification abstraction.
+- Python Google ADK.
+- Agent tools.
+
+PHASE 5:
+- Analytics.
+- Security testing.
+- Performance optimization.
+- Automated tests.
+- Google Cloud deployment.
+
+At the end of every phase:
+1. Explain what was implemented.
+2. List files created.
+3. Explain how to run it.
+4. Execute available tests.
+5. Report failed tests honestly.
+6. Identify incomplete functionality.
+7. Do not proceed with broken critical functionality.
+
+---
+
+# 15. ACCEPTANCE CRITERIA
+
+The application is not considered an MVP until all of the following work:
+
+1. Merchant can register and log in.
+2. Merchant can create a customer.
+3. Merchant can record a voice note.
+4. Gemini can extract structured deal information.
+5. Merchant can review and edit extracted information.
+6. Merchant can approve the deal.
+7. Deal is persisted in PostgreSQL.
+8. Merchant can retrieve customer history.
+9. Merchant can view outstanding balance.
+10. Merchant can generate a mock payment link.
+11. Merchant can simulate a payment.
+12. Backend can process payment events idempotently.
+13. Merchant can create a reminder.
+14. Reminder processing can be tested.
+15. AI agent can retrieve customer information.
+16. AI agent cannot perform unauthorized financial actions.
+17. Dashboard displays backend-derived metrics.
+18. Automated critical-path tests pass.
+19. Application runs locally through Docker Compose.
+20. Deployment documentation is complete.
+
+---
+
+# 16. DEVELOPMENT INSTRUCTIONS TO THE AI CODING AGENT
+
+Act as an engineering team, not a code generator.
+
+Before implementing:
+- Review the entire specification.
+- Create the technical architecture.
+- Identify dependencies.
+- Define API contracts.
+- Define database schema.
+- Identify security boundaries.
+- Identify performance risks.
+
+When writing code:
+- Use clean architecture principles.
+- Follow SOLID.
+- Keep business logic outside controllers.
+- Use DTOs.
+- Use dependency injection.
+- Keep external integrations behind interfaces.
+- Write meaningful tests.
+- Handle errors explicitly.
+- Avoid unnecessary abstractions.
+- Avoid premature microservices.
+- Avoid hardcoded sample business data in production flows.
+
+For AI-generated code:
+- Verify imports.
+- Verify dependencies.
+- Verify compilation.
+- Verify API contracts.
+- Verify database migrations.
+- Verify test results.
+- Do not invent successful integration results.
+
+For frontend development:
+- All controls must work.
+- All screens must have real navigation.
+- Use actual backend APIs.
+- Do not rely on static mock arrays for the final implementation.
+- Use realistic empty, loading and error states.
+
+For financial logic:
+- Never use floating-point arithmetic.
+- Never assume an advance was received.
+- Never trust a browser redirect as payment confirmation.
+- Never allow Gemini to independently alter financial records.
+- Never send a payment link without authorized merchant approval.
+
+If a requested feature is beyond the current development environment's capability, explain the limitation and implement a clearly identified adapter or interface instead of pretending it is functional.
+
+---
+
+# FINAL INSTRUCTION
+
+Start by creating the complete application architecture and the initial repository structure.
+
+Then implement Phase 1.
+
+Prioritize a clean, premium merchant dashboard and a fully functional local development environment.
+
+After Phase 1, validate the application before continuing.
+
+The end goal is a real, secure, scalable AI-powered B2C deal management and payment recovery platform, not merely a visual demonstration.
+
+Product identity and core philosophy must remain faithful to the AIBridge PayBack Voice pitch:
+
+"Speak the Deal. Remember the Promise. Recover the Payment."

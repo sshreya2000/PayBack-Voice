@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+coverage
+.git
+.env
+.env.*
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+.local_storage
+backend
+ai-agent
+tests
+docs
+*.log
