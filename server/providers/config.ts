@@ -10,6 +10,9 @@ export interface ProviderConfig {
   aiProvider: AIProviderType;
   storageProvider: StorageProviderType;
   gcpProjectId: string;
+  vertexAiEnabled: boolean;
+  vertexLocation: string;
+  vertexModel: string;
   gcsBucketName: string;
   localStorageDir: string;
   merchantUpiId: string;
@@ -123,14 +126,29 @@ export function validateProviderConfig(
     warnings.push('NotificationProvider running in MOCK mode (messages recorded in outbox without external delivery).');
   }
 
-  // AIProvider validation
+  // AIProvider validation (Vertex AI via ADC preferred when GCP project is configured)
   const ollamaBaseUrl = (env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim();
   const ollamaModel = (env.OLLAMA_MODEL || 'llama3.2').trim();
+  const vertexProjectId = (env.VERTEX_PROJECT_ID || gcpProjectId).trim();
+  const vertexLocation = (env.VERTEX_LOCATION || env.GOOGLE_CLOUD_LOCATION || 'asia-south1').trim();
+  const vertexModel = (env.VERTEX_GEMINI_MODEL || env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const rawVertexFlag = env.VERTEX_AI_ENABLED?.trim().toLowerCase();
+  const hasRealProject = Boolean(vertexProjectId && vertexProjectId !== 'your-gcp-project-id');
+  const vertexAiEnabled =
+    rawAi === 'gemini' &&
+    (rawVertexFlag === 'true' || (rawVertexFlag !== 'false' && hasRealProject));
 
   if (rawAi === 'gemini') {
-    if (!env.GEMINI_API_KEY?.trim()) {
+    if (vertexAiEnabled) {
+      if (!hasRealProject) {
+        errors.push('GOOGLE_CLOUD_PROJECT (or VERTEX_PROJECT_ID) is required when VERTEX_AI_ENABLED=true.');
+      }
+      if (!vertexLocation || !/^[a-z0-9-]+$/.test(vertexLocation)) {
+        errors.push(`Invalid VERTEX_LOCATION="${vertexLocation}". Expected a GCP region like asia-south1 or global.`);
+      }
+    } else if (!env.GEMINI_API_KEY?.trim()) {
       warnings.push(
-        'GEMINI_API_KEY is not currently set; Gemini AI endpoints will return a configuration error until provided.',
+        'Neither Vertex AI (GOOGLE_CLOUD_PROJECT) nor GEMINI_API_KEY is configured; Gemini AI endpoints will return a configuration error until provided.',
       );
     }
   } else if (rawAi === 'ollama') {
@@ -171,7 +189,10 @@ export function validateProviderConfig(
     ) as NotificationProviderType,
     aiProvider: (rawAi === 'ollama' ? 'ollama' : 'gemini') as AIProviderType,
     storageProvider: (rawStorage === 'gcs' ? 'gcs' : 'local') as StorageProviderType,
-    gcpProjectId,
+    gcpProjectId: vertexProjectId,
+    vertexAiEnabled,
+    vertexLocation,
+    vertexModel,
     gcsBucketName,
     localStorageDir: (env.LOCAL_STORAGE_DIR || '.local_storage').trim(),
     merchantUpiId,

@@ -8,7 +8,7 @@ PayBack Voice is configured to use **Google Cloud services** (using your Google 
 
 | Layer | Provider | Cost | How It Authenticates |
 | :--- | :--- | :--- | :--- |
-| **AI & Voice Extraction** | **Google Gemini** (`AI_PROVIDER=gemini`) | Google Cloud / Gemini | `GEMINI_API_KEY` |
+| **AI & Voice Extraction** | **Vertex AI Gemini** (`AI_PROVIDER=gemini`, `VERTEX_AI_ENABLED=true`) | Google Cloud Credits / Vertex AI | Native GCP ADC (`GOOGLE_APPLICATION_CREDENTIALS` locally, `gcloud auth application-default login`, or Cloud Run Workload Identity; optional `GEMINI_API_KEY` fallback when `VERTEX_AI_ENABLED=false`) |
 | **Voice Audio Storage** | **Google Cloud Storage** (`STORAGE_PROVIDER=gcs`) | Google Cloud | Native GCP ADC (`GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`, or Cloud Run Workload Identity) |
 | **Database** | **Google Cloud Firestore** (Web) / **Cloud SQL PostgreSQL** (Spring Boot) | Google Cloud | Firebase Config / Cloud SQL Auth Proxy |
 | **Notifications (No Meta Account!)** | **WhatsApp Click-to-Chat** (`NOTIFICATION_PROVIDER=whatsapp-link`) | **100% Free** | Zero credentials — generates official `https://wa.me/<phone>?text=...` one-tap buttons in the Notification Outbox |
