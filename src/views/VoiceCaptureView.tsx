@@ -44,7 +44,7 @@ const SAMPLE_VOICE_SCENARIOS = [
     label: 'Hindi/Hinglish · Split AC Deal',
     language: 'Hindi' as LanguageOption,
     transcript:
-      'Ramesh Verma ko 1.5 ton inverter split AC diya hai. 38,000 quote tha, 36,500 final hua. 5,000 advance bola hai, baaki 31,500 Sunday tak UPI karenge.',
+      'Vikram Nair ko 1.5 ton inverter split AC diya hai. 38,000 quote tha, 36,500 final hua. 5,000 advance bola hai, baaki 31,500 Sunday tak UPI karenge.',
   },
   {
     label: 'Kannada/Mixed · Dining Table',

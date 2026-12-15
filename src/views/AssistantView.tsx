@@ -21,6 +21,35 @@ interface ChatMessage {
   actions?: AgentPendingAction[];
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  get_customer_history: 'Checked customer history',
+  get_deal_details: 'Checked deal details',
+  get_outstanding_balance: 'Checked outstanding balance',
+  search_deals: 'Searched deals',
+  get_business_workflows: 'Checked business flows',
+  prepare_payment_link: 'Drafted payment link',
+  prepare_reminder: 'Drafted reminder',
+  update_promise: 'Drafted customer promise',
+  prepare_workflow_step: 'Drafted business flow',
+  prepare_deal_draft: 'Drafted new deal',
+  prepare_deal_update: 'Drafted deal update',
+};
+
+function renderFormattedText(text: string): React.ReactNode {
+  const cleaned = text.replace(/`/g, '');
+  const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={i} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  });
+}
+
 export const AssistantView: React.FC = () => {
   const { merchant, outletName, customers, deals, promises, reminders, showToast } = useMerchant();
   const [workflows, setWorkflows] = useState<DealWorkflowStepRecord[]>([]);
@@ -252,7 +281,7 @@ export const AssistantView: React.FC = () => {
                     <span>PayBack Assistant</span>
                   </div>
                 )}
-                <p className="whitespace-pre-wrap">{msg.text}</p>
+                <p className="whitespace-pre-wrap">{renderFormattedText(msg.text)}</p>
 
                 {/* Executed Tool Traces */}
                 {msg.tools && msg.tools.length > 0 && (
@@ -262,8 +291,11 @@ export const AssistantView: React.FC = () => {
                       <span>Lookups & Actions</span>
                     </p>
                     {msg.tools.map((t, idx) => (
-                      <div key={idx} className="text-xs font-mono text-slate-600">
-                        <span className="text-teal-800 font-semibold">{t.toolName}()</span> — {t.resultSummary}
+                      <div key={idx} className="text-xs text-slate-600">
+                        <span className="text-teal-800 font-medium">
+                          {TOOL_LABELS[t.toolName] || 'Checked store records'}
+                        </span>{' '}
+                        — {t.resultSummary}
                       </div>
                     ))}
                   </div>
@@ -332,8 +364,8 @@ export const AssistantView: React.FC = () => {
             </div>
           ))}
           {sending && (
-            <div className="text-xs text-slate-500 font-mono">
-              Agent querying authorized merchant tools...
+            <div className="text-xs text-slate-500">
+              Checking your store records...
             </div>
           )}
         </div>
