@@ -1,8 +1,11 @@
 node_modules/
 build/
 dist/
+target/
+backend/target/
 coverage/
 .DS_Store
+.vscode/
 *.log
 .env*
 .env.example
