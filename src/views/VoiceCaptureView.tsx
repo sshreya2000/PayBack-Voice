@@ -1,24 +1,34 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   Mic,
   Play,
+  Plus,
   RefreshCw,
   ShieldAlert,
   Square,
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { getTodayIsoInTimezone } from '../lib/date';
 import { apiFetch } from '../lib/firebase';
 import { formatINR, rupeesToPaise } from '../lib/money';
+import { workflowsApi } from '../services/apiClient';
 import {
   createDealRecord,
   updateAndApproveDeal,
 } from '../services/merchantRepo';
-import type { ExtractedDealResult, VoiceJobResponse } from '../types/domain';
+import type {
+  ExtractedDealResult,
+  ExtractedWorkflowStep,
+  VoiceJobResponse,
+  WorkflowStepType,
+} from '../types/domain';
 import { StatusLabel } from '../components/StatusLabel';
 
 type LanguageOption = 'Auto' | 'English' | 'Hindi' | 'Kannada';
@@ -41,6 +51,12 @@ const SAMPLE_VOICE_SCENARIOS = [
     language: 'Kannada' as LanguageOption,
     transcript:
       'Suresh Gowda 6-seater rosewood dining table kelidare. 32,000 final price, 4,000 advance kottidare, baaki amount next Wednesday kodthini antha helidare.',
+  },
+  {
+    label: 'Multi-Stage · Sofa + Chairs + Advance',
+    language: 'English' as LanguageOption,
+    transcript:
+      'Sanjana ordered sofa and 2 wooden chairs for 25,000. 5,000 advance will be received tomorrow via UPI, handover sofa tomorrow evening, and deliver remaining 2 wooden chairs after 2 days with balance 20,000.',
   },
 ];
 
@@ -71,6 +87,7 @@ export const VoiceCaptureView: React.FC = () => {
   const [reviewDueDate, setReviewDueDate] = useState('');
   const [reviewTerms, setReviewTerms] = useState('');
   const [reviewPromises, setReviewPromises] = useState('');
+  const [reviewWorkflowSteps, setReviewWorkflowSteps] = useState<ExtractedWorkflowStep[]>([]);
   const [savingDeal, setSavingDeal] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -80,6 +97,10 @@ export const VoiceCaptureView: React.FC = () => {
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const peakRmsRef = useRef<number>(0);
+  const activeSpeechFramesRef = useRef<number>(0);
+  const recordedSecondsRef = useRef<number>(0);
+  const [recordingSilent, setRecordingSilent] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -90,6 +111,22 @@ export const VoiceCaptureView: React.FC = () => {
       if (audioCtxRef.current) void audioCtxRef.current.close();
     };
   }, [audioUrl]);
+
+  const resetReviewForm = () => {
+    setReviewCustomerName('');
+    setReviewCustomerPhone('');
+    setReviewProductName('');
+    setReviewQuantity('1');
+    setReviewQuoted('');
+    setReviewAgreed('');
+    setReviewDiscount('0');
+    setReviewAdvanceMentioned('0');
+    setReviewOfferExpiry('');
+    setReviewDueDate('');
+    setReviewTerms('');
+    setReviewPromises('');
+    setReviewWorkflowSteps([]);
+  };
 
   const populateReviewForm = (ext: ExtractedDealResult) => {
     setReviewCustomerName(ext.customerName || '');
@@ -104,19 +141,92 @@ export const VoiceCaptureView: React.FC = () => {
     setReviewDueDate(ext.paymentDueDate || '');
     setReviewTerms(ext.paymentTerms || '');
     setReviewPromises(ext.additionalPromises || '');
+
+    if (Array.isArray(ext.workflowSteps) && ext.workflowSteps.length > 0) {
+      setReviewWorkflowSteps(ext.workflowSteps);
+      return;
+    }
+
+    const fallbackSteps: ExtractedWorkflowStep[] = [];
+    const todayIso = getTodayIsoInTimezone(merchant?.timezone);
+    const advanceAmt = ext.advanceMentioned ?? 0;
+    if (advanceAmt > 0) {
+      fallbackSteps.push({
+        stepType: 'PAYMENT_ADVANCE',
+        title: `Advance payment for ${ext.productName || 'order'}`,
+        itemSummary: ext.productName || '',
+        scheduledDate: todayIso,
+        scheduledTime: '10:00',
+        amountRupees: advanceAmt,
+        notes: ext.paymentTerms || null,
+      });
+    }
+    if (ext.paymentDueDate) {
+      const remaining =
+        ext.agreedPrice !== null ? Math.max(0, ext.agreedPrice - advanceAmt) : null;
+      fallbackSteps.push({
+        stepType: remaining && remaining > 0 ? 'PAYMENT_BALANCE' : 'DELIVERY_HANDOVER',
+        title:
+          remaining && remaining > 0
+            ? `Collect balance & complete ${ext.productName || 'order'}`
+            : `Handover ${ext.productName || 'order'}`,
+        itemSummary: ext.productName || '',
+        scheduledDate: ext.paymentDueDate,
+        scheduledTime: '10:00',
+        amountRupees: remaining && remaining > 0 ? remaining : null,
+        notes: ext.additionalPromises || null,
+      });
+    }
+    setReviewWorkflowSteps(fallbackSteps);
+  };
+
+  const handleAddWorkflowStep = () => {
+    setReviewWorkflowSteps((prev) => [
+      ...prev,
+      {
+        stepType: 'DELIVERY_HANDOVER',
+        title: 'Scheduled Delivery / Handover',
+        itemSummary: reviewProductName || '',
+        scheduledDate: reviewDueDate || new Date().toISOString().slice(0, 10),
+        scheduledTime: '10:00',
+        amountRupees: null,
+        notes: null,
+      },
+    ]);
+  };
+
+  const updateReviewWorkflowStep = (index: number, patch: Partial<ExtractedWorkflowStep>) => {
+    setReviewWorkflowSteps((prev) =>
+      prev.map((step, idx) => (idx === index ? { ...step, ...patch } : step)),
+    );
+  };
+
+  const removeReviewWorkflowStep = (index: number) => {
+    setReviewWorkflowSteps((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const drawWaveform = (analyser: AnalyserNode) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
     const bufferLength = analyser.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
+    const timeData = new Uint8Array(analyser.fftSize);
 
     const renderFrame = () => {
       rafRef.current = window.requestAnimationFrame(renderFrame);
+      analyser.getByteTimeDomainData(timeData);
+      let sumSq = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        const norm = (timeData[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, timeData.length));
+      if (rms > peakRmsRef.current) peakRmsRef.current = rms;
+      if (rms >= 0.015) activeSpeechFramesRef.current += 1;
+
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
       analyser.getByteFrequencyData(dataArray);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -170,11 +280,29 @@ export const VoiceCaptureView: React.FC = () => {
         }
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (audioUrl) URL.revokeObjectURL(audioUrl);
+
+        const noSpeechDetected =
+          recordedSecondsRef.current < 1 ||
+          peakRmsRef.current < 0.012 ||
+          activeSpeechFramesRef.current < 3;
+        setRecordingSilent(noSpeechDetected);
+        if (noSpeechDetected) {
+          setMicError(
+            'No speech detected in this recording (microphone was silent or too brief). Please speak your customer deal clearly before extracting.',
+          );
+        }
+
         setAudioBlob(blob);
         setAudioUrl(URL.createObjectURL(blob));
       };
 
-      // Live Web Audio waveform
+      // Live Web Audio waveform + speech energy tracking
+      peakRmsRef.current = 0;
+      activeSpeechFramesRef.current = 0;
+      recordedSecondsRef.current = 0;
+      setRecordingSilent(false);
+      resetReviewForm();
+
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const audioCtx = new AudioCtx();
       audioCtxRef.current = audioCtx;
@@ -192,6 +320,7 @@ export const VoiceCaptureView: React.FC = () => {
       setJobState(null);
 
       timerRef.current = window.setInterval(() => {
+        recordedSecondsRef.current += 1;
         setSeconds((s) => s + 1);
       }, 1000);
     } catch (err: unknown) {
@@ -228,6 +357,9 @@ export const VoiceCaptureView: React.FC = () => {
     setSeconds(0);
     setJobState(null);
     setUploadProgress(0);
+    setRecordingSilent(false);
+    setMicError(null);
+    resetReviewForm();
   };
 
   const pollExtractionJob = async (jobId: string) => {
@@ -301,6 +433,12 @@ export const VoiceCaptureView: React.FC = () => {
 
   const handleUploadRecordedAudio = async () => {
     if (!audioBlob) return;
+    if (recordingSilent) {
+      setMicError(
+        'Recording contains no detectable speech. Delete it and record again while speaking into your microphone.',
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.onloadend = () => {
       const dataUrl = String(reader.result || '');
@@ -421,6 +559,29 @@ export const VoiceCaptureView: React.FC = () => {
         showToast('success', 'Saved deal draft in Needs Review queue.');
       }
 
+      const validSteps = reviewWorkflowSteps.filter((s) => s.title.trim().length > 0);
+      if (validSteps.length > 0) {
+        try {
+          await workflowsApi.createFromDeal({
+            dealId,
+            customerName: reviewCustomerName.trim(),
+            customerPhone: reviewCustomerPhone.trim(),
+            steps: validSteps,
+          });
+          showToast(
+            'info',
+            `Scheduled ${validSteps.length} business workflow milestone(s) — view in Business Flows & Deals.`,
+          );
+        } catch (wfErr: unknown) {
+          showToast(
+            'error',
+            wfErr instanceof Error
+              ? wfErr.message
+              : 'Deal saved, but business workflow milestones could not be scheduled.',
+          );
+        }
+      }
+
       setSelectedDealId(dealId);
       setActiveNav('deals');
     } catch (err: unknown) {
@@ -439,9 +600,9 @@ export const VoiceCaptureView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">Voice Deal Capture</h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Voice Capture</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Speak a 10-second verbal agreement in English, Hindi, or Kannada. Gemini extracts structured terms asynchronously for your approval.
+            Record a verbal agreement in English, Hindi, or Kannada to populate deal terms and milestones.
           </p>
         </div>
 
@@ -501,7 +662,7 @@ export const VoiceCaptureView: React.FC = () => {
               <canvas ref={canvasRef} width={340} height={56} className="w-full h-14" />
             ) : (
               <p className="text-xs text-slate-500 text-center">
-                Example: &ldquo;Priya wants the 3-seater teak sofa. Offered 25,500 till Friday. Paid 2,000 advance.&rdquo;
+                Speak customer name, product/service, quoted vs agreed price, advance, and due/handover dates.
               </p>
             )}
           </div>
@@ -525,7 +686,11 @@ export const VoiceCaptureView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleUploadRecordedAudio}
-                  disabled={jobState?.status === 'UPLOADING' || jobState?.status === 'PROCESSING'}
+                  disabled={
+                    recordingSilent ||
+                    jobState?.status === 'UPLOADING' ||
+                    jobState?.status === 'PROCESSING'
+                  }
                   className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
@@ -565,7 +730,7 @@ export const VoiceCaptureView: React.FC = () => {
               {jobState.elapsedMs !== undefined && (
                 <p className="text-xs text-slate-500 tabular-nums">
                   Processed in {(jobState.elapsedMs / 1000).toFixed(2)}s
-                  {jobState.deduplicated ? ' · Deduplicated via idempotency key' : ''}
+                  {jobState.deduplicated ? ' · Matched existing note' : ''}
                 </p>
               )}
 
@@ -597,16 +762,16 @@ export const VoiceCaptureView: React.FC = () => {
                   onClick={() => void submitVoiceJob(lastPayload)}
                   className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
                 >
-                  Re-upload identical payload (test idempotency)
+                  Re-run extraction
                 </button>
               )}
             </div>
           )}
 
-          {/* Quick Multilingual Scenarios (Real Gemini Extraction) */}
+          {/* Quick Multilingual Scenarios */}
           <div className="pt-4 border-t border-slate-100">
             <p className="text-xs font-medium text-slate-700 mb-2.5">
-              Or test live Gemini extraction with a multilingual merchant note
+              Sample voice notes
             </p>
             <div className="space-y-2">
               {SAMPLE_VOICE_SCENARIOS.map((sc) => (
@@ -633,10 +798,10 @@ export const VoiceCaptureView: React.FC = () => {
           <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-900">
-                Extraction Review & Approval
+                Review Deal Details
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Merchant approval is mandatory before activating any deal or updating balances.
+                Confirm customer terms and milestones before saving or activating.
               </p>
             </div>
             {jobState?.extraction && (
@@ -655,9 +820,9 @@ export const VoiceCaptureView: React.FC = () => {
 
           {!jobState?.extraction ? (
             <div className="py-12 text-center">
-              <p className="text-sm font-medium text-slate-700">No extraction awaiting review yet</p>
+              <p className="text-sm font-medium text-slate-700">No voice note selected</p>
               <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                Record a voice note or trigger a multilingual sample on the left. Gemini will transcribe the audio, separate quoted vs agreed amounts, and flag any missing fields for your verification.
+                Record a note or try a sample on the left to review pricing, due dates, and workflows here.
               </p>
               {pendingReviewDeals.length > 0 && (
                 <div className="mt-6 pt-6 border-t border-slate-100 text-left">
@@ -695,7 +860,7 @@ export const VoiceCaptureView: React.FC = () => {
               {/* Verbatim Transcript */}
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
                 <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
-                  <span>Verbatim Transcript</span>
+                  <span>Note Transcript</span>
                   <span>{jobState.extraction.language}</span>
                 </div>
                 <p className="text-sm text-slate-800 leading-relaxed">
@@ -713,7 +878,7 @@ export const VoiceCaptureView: React.FC = () => {
                   </div>
                   {jobState.extraction.missingFields.length > 0 && (
                     <p>
-                      Missing fields (never invented by AI):{' '}
+                      Missing fields:{' '}
                       <span className="font-mono">{jobState.extraction.missingFields.join(', ')}</span>
                     </p>
                   )}
@@ -745,7 +910,7 @@ export const VoiceCaptureView: React.FC = () => {
                     type="tel"
                     value={reviewCustomerPhone}
                     onChange={(e) => setReviewCustomerPhone(e.target.value)}
-                    placeholder="+91 98450 00000"
+                    placeholder="+91 XXXXX XXXXX"
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
@@ -825,7 +990,7 @@ export const VoiceCaptureView: React.FC = () => {
               </div>
 
               <p className="text-xs text-slate-500">
-                Financial Guardrail: Advance mentioned in speech ({formatINR(rupeesToPaise(reviewAdvanceMentioned))}) is recorded for reference only—verified paid balance remains <strong className="font-mono text-slate-800">₹0</strong> until confirmed via the Payment Ledger webhook.
+                Advance mentioned ({formatINR(rupeesToPaise(reviewAdvanceMentioned))}) is saved as reference; paid balance updates upon payment confirmation.
               </p>
 
               {/* Dates & Promises */}
@@ -879,6 +1044,136 @@ export const VoiceCaptureView: React.FC = () => {
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
+              </div>
+
+              {/* Scheduled Business Workflow Milestones */}
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                      <CalendarClock className="w-3.5 h-3.5 text-[#0F766E]" />
+                      <span>Scheduled Business Workflow ({reviewWorkflowSteps.length} step{reviewWorkflowSteps.length === 1 ? '' : 's'})</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Staged handovers, advance receipts, and balance dates become tracked workflow reminders automatically.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddWorkflowStep}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-md cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Milestone</span>
+                  </button>
+                </div>
+
+                {reviewWorkflowSteps.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">
+                    No multi-stage milestones extracted yet. Click &ldquo;Add Milestone&rdquo; to schedule staged deliveries or advance steps.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {reviewWorkflowSteps.map((step, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                      >
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            Step {idx + 1} Type
+                          </label>
+                          <select
+                            value={step.stepType}
+                            onChange={(e) =>
+                              updateReviewWorkflowStep(idx, {
+                                stepType: e.target.value as WorkflowStepType,
+                              })
+                            }
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                          >
+                            <option value="PAYMENT_ADVANCE">Advance Payment</option>
+                            <option value="DELIVERY_HANDOVER">Handover / Delivery</option>
+                            <option value="PAYMENT_BALANCE">Balance Payment</option>
+                            <option value="FOLLOW_UP">Follow-up</option>
+                            <option value="OTHER">Other</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            Action / Item
+                          </label>
+                          <input
+                            type="text"
+                            value={step.title}
+                            onChange={(e) =>
+                              updateReviewWorkflowStep(idx, { title: e.target.value })
+                            }
+                            placeholder="e.g., Handover 3-seater sofa"
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            Date
+                          </label>
+                          <input
+                            type="date"
+                            value={step.scheduledDate || ''}
+                            onChange={(e) =>
+                              updateReviewWorkflowStep(idx, {
+                                scheduledDate: e.target.value || null,
+                              })
+                            }
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            Time
+                          </label>
+                          <input
+                            type="time"
+                            value={step.scheduledTime || ''}
+                            onChange={(e) =>
+                              updateReviewWorkflowStep(idx, {
+                                scheduledTime: e.target.value || null,
+                              })
+                            }
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            Amount (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={step.amountRupees ?? ''}
+                            onChange={(e) =>
+                              updateReviewWorkflowStep(idx, {
+                                amountRupees: e.target.value ? Number(e.target.value) : null,
+                              })
+                            }
+                            placeholder="Optional"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => removeReviewWorkflowStep(idx)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                            title="Remove milestone"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Action Buttons */}

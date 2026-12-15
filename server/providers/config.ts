@@ -42,7 +42,7 @@ export function validateProviderConfig(
   const gcpProjectId = (env.GOOGLE_CLOUD_PROJECT || env.GCLOUD_PROJECT || '').trim();
   const gcsBucketName = (env.GCS_BUCKET_NAME || '').trim();
   const merchantUpiId = (env.MERCHANT_UPI_ID || '').trim();
-  const merchantUpiName = (env.MERCHANT_UPI_NAME || 'PayBack Voice Store').trim();
+  const merchantUpiName = (env.MERCHANT_UPI_NAME || 'PayBack Voice').trim();
 
   // Smart Google-Cloud-first & Free/Open-Source defaults:
   // - Storage prefers GCS automatically when GCS_BUCKET_NAME is set, else safe local fallback.

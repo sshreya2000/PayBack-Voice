@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   Activity,
   Bell,
   Bot,
+  CalendarClock,
   CreditCard,
   FileText,
   LayoutDashboard,
@@ -17,45 +18,73 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen, OnboardingScreen } from './components/AuthOnboarding';
+import { ThemeToggle } from './components/ThemeToggle';
 import { MerchantProvider, useMerchant, type NavSection } from './context/MerchantContext';
 import { logOut } from './lib/firebase';
-import { DashboardView } from './views/DashboardView';
-import { VoiceCaptureView } from './views/VoiceCaptureView';
-import { DealsView } from './views/DealsView';
-import { CustomersView } from './views/CustomersView';
-import { PaymentsView } from './views/PaymentsView';
-import { RemindersView } from './views/RemindersView';
-import { AssistantView } from './views/AssistantView';
-import { NotificationsView } from './views/NotificationsView';
-import { SettingsView, TeamView } from './views/SettingsTeamView';
-import { AdminOpsView } from './views/AdminOpsView';
+
+const DashboardView = lazy(() =>
+  import('./views/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const VoiceCaptureView = lazy(() =>
+  import('./views/VoiceCaptureView').then((m) => ({ default: m.VoiceCaptureView })),
+);
+const DealsView = lazy(() => import('./views/DealsView').then((m) => ({ default: m.DealsView })));
+const WorkflowsView = lazy(() =>
+  import('./views/WorkflowsView').then((m) => ({ default: m.WorkflowsView })),
+);
+const CustomersView = lazy(() =>
+  import('./views/CustomersView').then((m) => ({ default: m.CustomersView })),
+);
+const PaymentsView = lazy(() =>
+  import('./views/PaymentsView').then((m) => ({ default: m.PaymentsView })),
+);
+const RemindersView = lazy(() =>
+  import('./views/RemindersView').then((m) => ({ default: m.RemindersView })),
+);
+const AssistantView = lazy(() =>
+  import('./views/AssistantView').then((m) => ({ default: m.AssistantView })),
+);
+const NotificationsView = lazy(() =>
+  import('./views/NotificationsView').then((m) => ({ default: m.NotificationsView })),
+);
+const SettingsView = lazy(() =>
+  import('./views/SettingsTeamView').then((m) => ({ default: m.SettingsView })),
+);
+const TeamView = lazy(() =>
+  import('./views/SettingsTeamView').then((m) => ({ default: m.TeamView })),
+);
+const AdminOpsView = lazy(() =>
+  import('./views/AdminOpsView').then((m) => ({ default: m.AdminOpsView })),
+);
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'voice', label: 'Voice Capture', icon: Mic },
   { id: 'deals', label: 'Deals', icon: FileText },
+  { id: 'workflows', label: 'Business Flows', icon: CalendarClock },
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'reminders', label: 'Reminders', icon: Bell },
-  { id: 'assistant', label: 'AI Assistant', icon: Bot },
+  { id: 'assistant', label: 'Assistant', icon: Bot },
   { id: 'notifications', label: 'Notifications', icon: MessageSquare },
-  { id: 'team', label: 'Team & RBAC', icon: UsersRound },
+  { id: 'team', label: 'Team', icon: UsersRound },
   { id: 'settings', label: 'Settings', icon: Settings },
-  { id: 'admin', label: 'Audit & Ops', icon: Activity },
+  { id: 'admin', label: 'Operations', icon: Activity },
 ];
 
 const NAV_TITLES: Record<NavSection, string> = {
-  dashboard: 'Dashboard',
-  voice: 'Voice Deal Capture',
-  deals: 'Deals & Approvals',
-  customers: 'Customer Memory',
-  payments: 'Payments & Ledger',
-  reminders: 'Reminder Engine',
-  assistant: 'AI Assistant',
-  notifications: 'Notifications Outbox',
-  team: 'Team & RBAC',
-  settings: 'Merchant Settings',
-  admin: 'Audit & Operations',
+  dashboard: 'Overview',
+  voice: 'Voice Capture',
+  deals: 'Deals',
+  workflows: 'Business Flows',
+  customers: 'Customers',
+  payments: 'Payments',
+  reminders: 'Reminders',
+  assistant: 'Assistant',
+  notifications: 'Notifications',
+  team: 'Team',
+  settings: 'Settings',
+  admin: 'Operations',
 };
 
 const WorkspaceShell: React.FC = () => {
@@ -63,11 +92,15 @@ const WorkspaceShell: React.FC = () => {
     user,
     authReady,
     merchant,
+    outletName,
+    ownerDisplayName,
     merchantLoading,
     activeNav,
     setActiveNav,
     deals,
     toast,
+    theme,
+    toggleTheme,
   } = useMerchant();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -77,18 +110,18 @@ const WorkspaceShell: React.FC = () => {
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
         <div className="text-center space-y-2">
           <div className="w-8 h-8 border-2 border-[#0F766E] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-slate-500">Loading PayBack Voice workspace...</p>
+          <p className="text-xs text-slate-500">Loading workspace...</p>
         </div>
       </div>
     );
   }
 
   if (!user) {
-    return <LoginScreen />;
+    return <LoginScreen theme={theme} onToggleTheme={toggleTheme} />;
   }
 
   if (!merchant || !merchant.onboardingCompleted) {
-    return <OnboardingScreen user={user} />;
+    return <OnboardingScreen user={user} theme={theme} onToggleTheme={toggleTheme} />;
   }
 
   const pendingApprovals = deals.filter((d) =>
@@ -103,6 +136,8 @@ const WorkspaceShell: React.FC = () => {
         return <VoiceCaptureView />;
       case 'deals':
         return <DealsView />;
+      case 'workflows':
+        return <WorkflowsView />;
       case 'customers':
         return <CustomersView />;
       case 'payments':
@@ -167,8 +202,9 @@ const WorkspaceShell: React.FC = () => {
         </nav>
 
         <div className="p-4 border-t border-slate-800">
-          <p className="text-xs font-medium text-white truncate">{merchant.storeName}</p>
-          <p className="text-[11px] text-slate-400 truncate mt-0.5">{user.email}</p>
+          <p className="text-xs font-medium text-white truncate">{outletName}</p>
+          <p className="text-[11px] text-slate-300 truncate mt-0.5">{ownerDisplayName}</p>
+          <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
           <button
             type="button"
             onClick={() => void logOut()}
@@ -245,25 +281,43 @@ const WorkspaceShell: React.FC = () => {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 truncate hidden sm:inline">{merchant.storeName}</span>
+              <button
+                type="button"
+                onClick={() => setActiveNav('settings')}
+                title="Outlet name (from your store & login details) — click to configure"
+                className="text-slate-500 hover:text-slate-900 truncate hidden sm:inline cursor-pointer"
+              >
+                {outletName}
+              </button>
               <span className="text-slate-300 hidden sm:inline">/</span>
               <span className="font-semibold text-slate-900 truncate">{NAV_TITLES[activeNav]}</span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveNav('voice')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F766E] hover:bg-[#0D655E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Mic className="w-3.5 h-3.5" />
-            <span>Record Voice Deal</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+            <button
+              type="button"
+              onClick={() => setActiveNav('voice')}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F766E] hover:bg-[#0D655E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>Record Deal</span>
+            </button>
+          </div>
         </header>
 
         {/* Main Viewport */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-[1280px] w-full mx-auto">
-          {renderActiveView()}
+          <Suspense
+            fallback={
+              <div className="py-12 flex items-center justify-center">
+                <div className="w-6 h-6 border-2 border-[#0F766E] border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
+            {renderActiveView()}
+          </Suspense>
         </main>
 
         {/* Compact Mobile Bottom Navigation (<= 15% viewport height) */}

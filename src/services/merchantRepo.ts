@@ -9,7 +9,17 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  deriveOutletNameFromUser,
+  deriveUserDisplayName,
+  getLastSyncedLoginSignature,
+  hasCustomOutletOverride,
+  isGenericOutletName,
+  setCustomOutletOverride,
+  setLastSyncedLoginSignature,
+} from '../lib/identity';
 import { calculateOutstandingPaise, generateId, rupeesToPaise } from '../lib/money';
+import type { User } from 'firebase/auth';
 import type {
   AuditCategory,
   BusinessCategory,
@@ -72,12 +82,15 @@ export async function bootstrapMerchantWorkspace(input: {
 }): Promise<void> {
   const user = requireCurrentUser();
   const uid = user.uid;
+  const resolvedEmail = (user.email || `${uid.slice(0, 8)}@merchant.local`).slice(0, 160);
+  const resolvedDisplayName = deriveUserDisplayName(user);
+  const resolvedStoreName = (input.storeName.trim() || deriveOutletNameFromUser(user)).slice(0, 120);
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'users', uid), {
     uid,
-    email: (user.email || 'merchant@paybackvoice.local').slice(0, 160),
-    displayName: (user.displayName || input.storeName).slice(0, 120),
+    email: resolvedEmail,
+    displayName: resolvedDisplayName.slice(0, 120),
     merchantId: uid,
     role: 'MERCHANT_OWNER',
     createdAt: serverTimestamp(),
@@ -86,7 +99,7 @@ export async function bootstrapMerchantWorkspace(input: {
 
   batch.set(doc(db, 'merchants', uid), {
     ownerUid: uid,
-    storeName: input.storeName.trim().slice(0, 120),
+    storeName: resolvedStoreName,
     businessCategory: input.businessCategory,
     phone: input.phone.trim().slice(0, 32),
     city: input.city.trim().slice(0, 80),
@@ -107,14 +120,18 @@ export async function bootstrapMerchantWorkspace(input: {
     handleFirestoreError(err, OperationType.WRITE, `merchants/${uid}`);
   }
 
+  // Track whether merchant chose a custom store name distinct from login-derived outlet name
+  setCustomOutletOverride(uid, resolvedStoreName !== deriveOutletNameFromUser(user));
+  setLastSyncedLoginSignature(uid, `${user.email || ''}|${user.displayName || ''}`);
+
   // Create owner member record & initial audit log after merchant doc exists
   const ownerMemberId = `mem_${uid.slice(0, 16)}`;
   try {
     await setDoc(doc(db, 'merchants', uid, 'members', ownerMemberId), {
       merchantId: uid,
       ownerUid: uid,
-      email: (user.email || 'owner@paybackvoice.local').slice(0, 160),
-      fullName: (user.displayName || 'Store Owner').slice(0, 100),
+      email: resolvedEmail,
+      fullName: resolvedDisplayName.slice(0, 100),
       role: 'MERCHANT_OWNER',
       canApproveDeals: true,
       status: 'ACTIVE',
@@ -130,8 +147,75 @@ export async function bootstrapMerchantWorkspace(input: {
     action: 'MERCHANT_ONBOARDED',
     entityType: 'Merchant',
     entityId: uid,
-    summary: `Initialized merchant workspace "${input.storeName.trim()}" (${input.timezone}).`,
+    summary: `Initialized merchant workspace "${resolvedStoreName}" (${input.timezone}).`,
   });
+}
+
+/**
+ * Syncs authenticated Firebase user profile details to user, owner member,
+ * and outlet name (when unset, generic, login details changed, or explicitly requested).
+ */
+export async function syncMerchantAuthIdentity(
+  merchant: MerchantProfile,
+  user: User,
+  options?: { forceOutletSync?: boolean },
+): Promise<string | null> {
+  const uid = user.uid;
+  if (!uid || merchant.id !== uid) return null;
+
+  const desiredDisplayName = deriveUserDisplayName(user);
+  const desiredOutlet = deriveOutletNameFromUser(user);
+  const loginSig = `${user.email || ''}|${user.displayName || ''}`;
+  const prevSig = getLastSyncedLoginSignature(uid);
+  const customOverride = hasCustomOutletOverride(uid);
+
+  const shouldSyncOutlet =
+    Boolean(options?.forceOutletSync) ||
+    isGenericOutletName(merchant.storeName) ||
+    (!customOverride && merchant.storeName.trim() !== desiredOutlet) ||
+    (prevSig !== '' && prevSig !== loginSig && !customOverride);
+
+  try {
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists() && userSnap.data()?.displayName !== desiredDisplayName) {
+      await updateDoc(userRef, {
+        displayName: desiredDisplayName.slice(0, 120),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal sync
+  }
+
+  try {
+    const ownerMemberRef = doc(db, 'merchants', merchant.id, 'members', `mem_${uid.slice(0, 16)}`);
+    const memberSnap = await getDoc(ownerMemberRef);
+    if (memberSnap.exists() && memberSnap.data()?.fullName !== desiredDisplayName.slice(0, 100)) {
+      await updateDoc(ownerMemberRef, {
+        fullName: desiredDisplayName.slice(0, 100),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal sync
+  }
+
+  setLastSyncedLoginSignature(uid, loginSig);
+
+  if (shouldSyncOutlet && merchant.storeName.trim() !== desiredOutlet) {
+    await updateDoc(doc(db, 'merchants', merchant.id), {
+      storeName: desiredOutlet,
+      updatedAt: serverTimestamp(),
+    });
+    setCustomOutletOverride(uid, false);
+    return desiredOutlet;
+  }
+
+  if (options?.forceOutletSync) {
+    setCustomOutletOverride(uid, false);
+  }
+  return null;
 }
 
 export async function updateMerchantSettings(

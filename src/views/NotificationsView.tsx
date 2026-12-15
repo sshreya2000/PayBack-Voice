@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, MessageCircle } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
-import { apiFetch } from '../lib/firebase';
 import { formatTimestamp } from '../lib/money';
+import { notificationsApi } from '../services/apiClient';
 import { buildWhatsAppShareUrl, resolveNotificationDisplay } from '../lib/whatsapp';
 import { StatusLabel } from '../components/StatusLabel';
 
@@ -41,20 +41,21 @@ export const NotificationsView: React.FC = () => {
   }) => {
     setSendingId(params.id);
     try {
-      const res = await apiFetch('/api/v1/notifications/dispatch', {
-        method: 'POST',
-        body: JSON.stringify({
-          recipientPhone: params.recipientPhone,
-          customerName: params.customerName,
-          eventType: params.eventType,
-          messageBody: params.messageBody,
-          paymentLinkUrl: params.paymentLinkUrl,
-          amountText: params.amountText,
-        }),
+      const data = await notificationsApi.dispatch({
+        recipientPhone: params.recipientPhone,
+        customerName: params.customerName,
+        eventType: params.eventType as
+          | 'PAYMENT_LINK'
+          | 'PAYMENT_REMINDER'
+          | 'DEAL_CONFIRMATION'
+          | 'PAYMENT_RECEIPT'
+          | 'REMINDER_CANCELLED',
+        messageBody: params.messageBody,
+        paymentLinkUrl: params.paymentLinkUrl,
+        amountText: params.amountText,
       });
-      const data = await res.json();
-      if (!res.ok || data.deliveryState === 'FAILED') {
-        showToast('error', data.note || data.error || 'WhatsApp Cloud API delivery failed.');
+      if (data.deliveryState === 'FAILED') {
+        showToast('error', data.note || 'WhatsApp Cloud API delivery failed.');
       } else {
         showToast('success', `Sent to ${params.customerName} via WhatsApp Cloud API.`);
       }
@@ -69,11 +70,10 @@ export const NotificationsView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">
-            Notification Outbox (Free & Open-Source)
-          </h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Notifications</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Active Provider: <span className="font-mono text-slate-700">{activeProvider}</span> · No Meta WhatsApp Business account required (supports free wa.me click-to-chat, Telegram Bot, or Gmail/Mailpit SMTP)
+            Outbound customer messages · Channel:{' '}
+            <span className="font-mono text-slate-700">{activeProvider}</span>
           </p>
         </div>
 

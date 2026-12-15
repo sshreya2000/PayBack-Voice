@@ -1,11 +1,19 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Mic, ShieldCheck, Store } from 'lucide-react';
 import { signInWithGoogle, logOut } from '../lib/firebase';
+import { deriveOutletNameFromUser, deriveUserDisplayName } from '../lib/identity';
+import type { AppTheme } from '../lib/theme';
 import { bootstrapMerchantWorkspace, seedSampleRetailWorkspace } from '../services/merchantRepo';
 import { onboardingSchema, type BusinessCategory } from '../types/domain';
 import type { User } from 'firebase/auth';
+import { ThemeToggle } from './ThemeToggle';
 
-export const LoginScreen: React.FC = () => {
+interface ThemeProps {
+  theme: AppTheme;
+  onToggleTheme: () => void;
+}
+
+export const LoginScreen: React.FC<ThemeProps> = ({ theme, onToggleTheme }) => {
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,57 +43,59 @@ export const LoginScreen: React.FC = () => {
             </span>
           </div>
 
-          <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight leading-[1.15] text-white max-w-xl mb-6">
-            Speak the Deal. Remember the Promise. Recover the Payment.
+          <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.6rem] font-bold tracking-tight leading-[1.15] text-white max-w-xl mb-5">
+            Capture Deals by Voice. Collect Faster via UPI.
           </h1>
           <p className="text-slate-300 text-base leading-relaxed max-w-lg mb-12">
-            Built for Indian furniture, electronics, and retail MSMEs. Record a 10-second voice note in
-            English, Hindi, or Kannada—Gemini structures the terms, remembers every customer commitment,
-            and prepares verified UPI payment follow-ups under your control.
+            Built for Indian retail and wholesale businesses. Record short voice notes in English, Hindi,
+            or Kannada to organize customer terms, scheduled deliveries, and WhatsApp payment follow-ups.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 border-t border-slate-800 pt-8 max-w-xl">
             <div>
-              <p className="text-xs font-medium text-teal-400 mb-1">01. Speak & Extract</p>
+              <p className="text-xs font-medium text-teal-400 mb-1">Voice to Orders</p>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Capture verbal discounts, advances, and due dates without typing complex forms.
+                Turn spoken discounts, advances, and due dates into structured deal records.
               </p>
             </div>
             <div>
-              <p className="text-xs font-medium text-teal-400 mb-1">02. Merchant-Controlled</p>
+              <p className="text-xs font-medium text-teal-400 mb-1">Owner Approval</p>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Every deal, payment link, and WhatsApp reminder requires explicit merchant approval.
+                Approve deal terms, payment links, and scheduled reminders from one place.
               </p>
             </div>
             <div>
-              <p className="text-xs font-medium text-teal-400 mb-1">03. Customer Memory</p>
+              <p className="text-xs font-medium text-teal-400 mb-1">Customer Ledger</p>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Recall past quotes, verified advances, and promised dates in seconds.
+                Keep past quotes, advances, and promised payment dates organized per buyer.
               </p>
             </div>
             <div>
-              <p className="text-xs font-medium text-teal-400 mb-1">04. Verified Ledger</p>
+              <p className="text-xs font-medium text-teal-400 mb-1">Scheduled Follow-Ups</p>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Exact integer-paise INR math with HMAC-signed payment webhook settlement.
+                Automate due-date WhatsApp reminders and stage-wise delivery workflows.
               </p>
             </div>
           </div>
         </div>
 
         <div className="mt-12 pt-6 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-          <span>AIBridge · PayBack Voice Platform</span>
-          <span>INR (₹) · Asia/Kolkata</span>
+          <span>PayBack Voice</span>
+          <span>INR (₹) · IST</span>
         </div>
       </div>
 
       {/* Right Sign-In Panel */}
-      <div className="lg:w-[46%] flex items-center justify-center p-8 sm:p-12">
+      <div className="lg:w-[46%] flex flex-col items-center justify-center p-8 sm:p-12 relative">
+        <div className="absolute top-6 right-6">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        </div>
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
           <h2 className="font-display text-2xl font-bold text-slate-900 mb-2">
-            Merchant Sign In
+            Sign in
           </h2>
           <p className="text-sm text-slate-600 mb-8">
-            Sign in with your Google account to access your store workspace or register a new business.
+            Use your Google account to open your store workspace or set up a new outlet.
           </p>
 
           {error && (
@@ -100,7 +110,7 @@ export const LoginScreen: React.FC = () => {
             onClick={handleSignIn}
             className="w-full flex items-center justify-center gap-3 px-5 py-3 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-60 text-white font-medium text-sm transition-colors cursor-pointer"
           >
-            <span>{signingIn ? 'Connecting to Google...' : 'Continue with Google'}</span>
+            <span>{signingIn ? 'Connecting...' : 'Continue with Google'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
 
@@ -108,13 +118,13 @@ export const LoginScreen: React.FC = () => {
             <div className="flex items-start gap-2.5 text-xs text-slate-500">
               <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
               <span>
-                Tenant-isolated merchant ledger. Every business record is strictly scoped to your authenticated merchant ID.
+                Private business workspace linked directly to your account.
               </span>
             </div>
             <div className="flex items-start gap-2.5 text-xs text-slate-500">
               <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
               <span>
-                Zero-config onboarding: reach your live dashboard and voice recorder in under 30 seconds.
+                Quick setup to start tracking deals, reminders, and UPI collections.
               </span>
             </div>
           </div>
@@ -124,11 +134,15 @@ export const LoginScreen: React.FC = () => {
   );
 };
 
-export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
-  const [storeName, setStoreName] = useState('');
-  const [businessCategory, setBusinessCategory] = useState<BusinessCategory>('FURNITURE');
-  const [phone, setPhone] = useState('');
-  const [city, setCity] = useState('Bengaluru');
+export const OnboardingScreen: React.FC<{ user: User } & ThemeProps> = ({
+  user,
+  theme,
+  onToggleTheme,
+}) => {
+  const [storeName, setStoreName] = useState(() => deriveOutletNameFromUser(user));
+  const [businessCategory, setBusinessCategory] = useState<BusinessCategory>('RETAIL');
+  const [phone, setPhone] = useState(() => user.phoneNumber || '');
+  const [city, setCity] = useState('');
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [loadSampleData, setLoadSampleData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -175,17 +189,20 @@ export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
                 Set Up Your Store Workspace
               </h1>
               <p className="text-xs text-slate-500">
-                Signed in as {user.email} · Default currency INR (₹)
+                Signed in as {deriveUserDisplayName(user)} ({user.email || 'Google account'}) · Default currency INR (₹)
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void logOut()}
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-3">
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+            <button
+              type="button"
+              onClick={() => void logOut()}
+              className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -202,7 +219,7 @@ export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
             <input
               type="text"
               required
-              placeholder="e.g., Shreyas Teak & Home Furnishings"
+              placeholder="Enter your business / outlet name"
               value={storeName}
               onChange={(e) => setStoreName(e.target.value)}
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
@@ -233,7 +250,7 @@ export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
               </label>
               <input
                 type="tel"
-                placeholder="+91 98450 00000"
+                placeholder="+91 XXXXX XXXXX"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
@@ -247,6 +264,7 @@ export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
               <input
                 type="text"
                 required
+                placeholder="Enter your city (e.g., Bengaluru, Mumbai)"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
@@ -277,9 +295,9 @@ export const OnboardingScreen: React.FC<{ user: User }> = ({ user }) => {
             />
             <span className="text-xs text-slate-600 leading-relaxed">
               <strong className="text-slate-900 font-medium block">
-                Pre-load 3 sample Indian retail deals & customer records
+                Pre-load sample retail deals & customer records
               </strong>
-              Includes Priya Sharma&apos;s 3-seater teak sofa deal, an overdue invoice, and a settled UPI order so you can explore analytics, reminders, and the AI assistant right away.
+              Populates 3 sample deals, customer commitments, an overdue follow-up, and a settled UPI record so you can test workflows and recovery right away.
             </span>
           </label>
 

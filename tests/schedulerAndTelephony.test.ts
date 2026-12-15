@@ -4,8 +4,13 @@ import test from 'node:test';
 import { parseGeminiJson } from '../server/gemini.ts';
 import { MockNotificationProvider } from '../server/providers/notification.ts';
 import {
+  diffDaysIso,
+  isReminderDueNow,
   isWithinQuietHours,
+  normalizeScheduleConfig,
   runDueRemindersTick,
+  syncAutoDueRemindersForMerchant,
+  type SchedulerAutoDueDealRecord,
   type SchedulerCustomerRecord,
   type SchedulerDealRecord,
   type SchedulerMerchantRecord,
@@ -209,4 +214,232 @@ test('Twilio signature verification, TwiML XML escaping, and simulator fallback 
   });
   assert.equal(simCall.simulated, true);
   assert.equal(simCall.provider, 'IN_APP_VOICE_SIMULATOR');
+});
+
+test('Auto due-date reminders synthesize for last 2 days and dispatch only at selected scheduled times', async () => {
+  assert.equal(diffDaysIso('2026-12-15', '2026-12-17'), 2);
+  assert.equal(diffDaysIso('2026-12-15', '2026-12-15'), 0);
+  assert.equal(isReminderDueNow('2026-12-15T10:00', '2026-12-15', '10:05'), true);
+  assert.equal(isReminderDueNow('2026-12-15T18:00', '2026-12-15', '10:05'), false);
+  assert.deepEqual(normalizeScheduleConfig({ daysBeforeDue: 2, scheduledTimes: ['18:00', '10:00', '10:00'] }).scheduledTimes, ['10:00', '18:00']);
+
+  const storedReminders = new Map<string, SchedulerReminderRecord>();
+  const autoDeals: SchedulerAutoDueDealRecord[] = [
+    {
+      id: 'deal_2d',
+      customerId: 'c1',
+      customerName: 'Sanjana',
+      customerPhone: '918431466015',
+      productName: 'Sofa Set',
+      outstandingPaise: 500000,
+      paymentDueDate: '2026-12-17', // 2 days away on 2026-12-15 -> inside last 2 days
+      status: 'APPROVED',
+    },
+    {
+      id: 'deal_3d',
+      customerId: 'c2',
+      customerName: 'Arjun',
+      customerPhone: '919845022190',
+      productName: 'Dining Table',
+      outstandingPaise: 1200000,
+      paymentDueDate: '2026-12-18', // 3 days away -> outside last 2 days window
+      status: 'APPROVED',
+    },
+  ];
+  const dealsMap = new Map<string, SchedulerDealRecord>([
+    ['deal_2d', { id: 'deal_2d', status: 'APPROVED', outstandingPaise: 500000, customerPhone: '918431466015' }],
+    ['deal_3d', { id: 'deal_3d', status: 'APPROVED', outstandingPaise: 1200000, customerPhone: '919845022190' }],
+  ]);
+
+  const store: SchedulerStore = {
+    serverTimestamp: () => 'TS',
+    async listMerchants() {
+      return [
+        {
+          id: 'merch_1',
+          ownerUid: 'merch_1',
+          storeName: 'PayBack Demo Store',
+          timezone: 'Asia/Kolkata',
+          quietHoursStart: '21:00',
+          quietHoursEnd: '09:00',
+          autoRemindersEnabled: true,
+        },
+      ];
+    },
+    async getScheduleConfig() {
+      return { enabled: true, daysBeforeDue: 2, scheduledTimes: ['10:00', '18:00'] };
+    },
+    async listAutoDueDeals() {
+      return autoDeals;
+    },
+    async ensureReminderIfAbsent(_m, reminderId, data) {
+      if (storedReminders.has(reminderId)) return false;
+      storedReminders.set(reminderId, {
+        id: reminderId,
+        merchantId: 'merch_1',
+        ownerUid: 'merch_1',
+        dealId: String(data.dealId),
+        customerId: String(data.customerId),
+        customerName: String(data.customerName),
+        customerPhone: String(data.customerPhone),
+        messagePreview: String(data.messagePreview),
+        scheduledFor: String(data.scheduledFor),
+        status: String(data.status),
+        retryCount: 0,
+      });
+      return true;
+    },
+    async deleteReminderIfStillScheduled(_m, reminderId) {
+      const existing = storedReminders.get(reminderId);
+      if (!existing || existing.status !== 'SCHEDULED') return false;
+      storedReminders.delete(reminderId);
+      return true;
+    },
+    async listRunnableReminders() {
+      return Array.from(storedReminders.values()).filter((r) => r.status === 'SCHEDULED');
+    },
+    async getDeal(_m, id) {
+      return dealsMap.get(id) ?? null;
+    },
+    async getCustomer() {
+      return { id: 'c1', optedOutReminders: false };
+    },
+    async updateReminder(_m, id, data) {
+      const existing = storedReminders.get(id);
+      if (existing && data.status) existing.status = String(data.status);
+    },
+    async createNotificationLog() {},
+    async createAuditLog() {},
+  };
+
+  const notifProvider = new MockNotificationProvider();
+
+  // At 10:05 IST on 2026-12-15 (04:35 UTC): creates 10:00 and 18:00 for deal_2d only, dispatches ONLY 10:00
+  const morningRun = await runDueRemindersTick({
+    store,
+    notificationProvider: notifProvider,
+    now: new Date('2026-12-15T04:35:00.000Z'),
+  });
+  assert.equal(storedReminders.size, 2);
+  assert.equal(morningRun.dispatched, 1);
+  assert.equal(morningRun.deferredFutureDate, 1);
+  assert.equal(storedReminders.get('auto_deal_2d_20261215_1000')?.status, 'ACCEPTED_BY_PROVIDER');
+  assert.equal(storedReminders.get('auto_deal_2d_20261215_1800')?.status, 'SCHEDULED');
+
+  // Re-running at 10:15 IST never duplicates the 10:00 reminder
+  const secondMorningRun = await runDueRemindersTick({
+    store,
+    notificationProvider: notifProvider,
+    now: new Date('2026-12-15T04:45:00.000Z'),
+  });
+  assert.equal(storedReminders.size, 2);
+  assert.equal(secondMorningRun.dispatched, 0);
+
+  // At 18:05 IST on 2026-12-15 (12:35 UTC): 18:00 slot dispatches automatically
+  const eveningRun = await runDueRemindersTick({
+    store,
+    notificationProvider: notifProvider,
+    now: new Date('2026-12-15T12:35:00.000Z'),
+  });
+  assert.equal(eveningRun.dispatched, 1);
+  assert.equal(storedReminders.get('auto_deal_2d_20261215_1800')?.status, 'ACCEPTED_BY_PROVIDER');
+});
+
+test('syncAutoDueRemindersForMerchant updates Reminder Queue live when window or time slots change', async () => {
+  const stored = new Map<string, SchedulerReminderRecord>();
+  let cfg = { enabled: true, daysBeforeDue: 2, scheduledTimes: ['10:00', '18:00'] };
+
+  const store: SchedulerStore = {
+    serverTimestamp: () => 'TS',
+    async listMerchants() {
+      return [
+        {
+          id: 'm1',
+          ownerUid: 'm1',
+          storeName: 'Demo',
+          timezone: 'Asia/Kolkata',
+          quietHoursStart: '21:00',
+          quietHoursEnd: '09:00',
+          autoRemindersEnabled: true,
+        },
+      ];
+    },
+    async getScheduleConfig() {
+      return cfg;
+    },
+    async listAutoDueDeals() {
+      return [
+        {
+          id: 'd_2d',
+          customerId: 'c1',
+          customerName: 'Sanjana',
+          customerPhone: '918431466015',
+          productName: 'Sofa',
+          outstandingPaise: 500000,
+          paymentDueDate: '2026-12-17',
+          status: 'ACTIVE',
+        },
+        {
+          id: 'd_3d',
+          customerId: 'c2',
+          customerName: 'Arjun',
+          customerPhone: '919845022190',
+          productName: 'Table',
+          outstandingPaise: 800000,
+          paymentDueDate: '2026-12-18',
+          status: 'ACTIVE',
+        },
+      ];
+    },
+    async ensureReminderIfAbsent(_m, id, data) {
+      if (stored.has(id)) return false;
+      stored.set(id, {
+        id,
+        merchantId: 'm1',
+        ownerUid: 'm1',
+        dealId: String(data.dealId),
+        customerId: String(data.customerId),
+        customerName: String(data.customerName),
+        customerPhone: String(data.customerPhone),
+        messagePreview: String(data.messagePreview),
+        scheduledFor: String(data.scheduledFor),
+        status: 'SCHEDULED',
+        retryCount: 0,
+      });
+      return true;
+    },
+    async deleteReminderIfStillScheduled(_m, id) {
+      const cur = stored.get(id);
+      if (!cur || cur.status !== 'SCHEDULED') return false;
+      stored.delete(id);
+      return true;
+    },
+    async listRunnableReminders() {
+      return Array.from(stored.values());
+    },
+    async getDeal() {
+      return null;
+    },
+    async getCustomer() {
+      return { id: 'c1', optedOutReminders: false };
+    },
+    async updateReminder() {},
+    async createNotificationLog() {},
+    async createAuditLog() {},
+  };
+
+  const merchant = (await store.listMerchants())[0];
+  const now = new Date('2026-12-15T04:00:00.000Z');
+
+  // Window=2 days, times=[10:00, 18:00] -> 2 reminders for d_2d
+  const first = await syncAutoDueRemindersForMerchant({ store, merchant, notificationChannel: 'WHATSAPP_CLOUD', now });
+  assert.equal(first.createdCount, 2);
+  assert.equal(stored.size, 2);
+
+  // Change window to 3 days and time slots to [15:00] -> removes old [10:00, 18:00] and creates 15:00 for both deals
+  cfg = { enabled: true, daysBeforeDue: 3, scheduledTimes: ['15:00'] };
+  const second = await syncAutoDueRemindersForMerchant({ store, merchant, notificationChannel: 'WHATSAPP_CLOUD', now });
+  assert.equal(second.removedCount, 2);
+  assert.equal(second.createdCount, 2);
+  assert.deepEqual(Array.from(stored.keys()).sort(), ['auto_d_2d_20261215_1500', 'auto_d_3d_20261215_1500']);
 });

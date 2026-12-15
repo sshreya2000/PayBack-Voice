@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -10,6 +11,9 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
+import { deriveUserDisplayName, resolveOutletName } from '../lib/identity';
+import { applyTheme, getInitialTheme, type AppTheme } from '../lib/theme';
+import { syncMerchantAuthIdentity } from '../services/merchantRepo';
 import type {
   AuditLog,
   Customer,
@@ -26,6 +30,7 @@ export type NavSection =
   | 'dashboard'
   | 'voice'
   | 'deals'
+  | 'workflows'
   | 'customers'
   | 'payments'
   | 'reminders'
@@ -39,6 +44,9 @@ interface MerchantContextValue {
   user: User | null;
   authReady: boolean;
   merchant: MerchantProfile | null;
+  outletName: string;
+  ownerDisplayName: string;
+  syncOutletFromLogin: () => Promise<void>;
   merchantLoading: boolean;
   isSystemAdmin: boolean;
   customers: Customer[];
@@ -57,6 +65,8 @@ interface MerchantContextValue {
   setSelectedCustomerId: (id: string | null) => void;
   toast: { type: 'success' | 'error' | 'info'; message: string } | null;
   showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+  theme: AppTheme;
+  toggleTheme: () => void;
 }
 
 const MerchantContext = createContext<MerchantContextValue | null>(null);
@@ -80,13 +90,24 @@ export const MerchantProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedDealId, setSelectedDealId] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [theme, setTheme] = useState<AppTheme>(() => getInitialTheme());
+  const [hasAdminDoc, setHasAdminDoc] = useState(false);
+  const syncedAuthKeyRef = useRef<string>('');
 
-  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: AppTheme = prev === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      return next;
+    });
+  }, []);
+
+  const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
     setToast({ type, message });
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
     }, 4500);
-  };
+  }, []);
 
   useEffect(() => {
     void testFirestoreConnection();
@@ -197,37 +218,108 @@ export const MerchantProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [authReady, uid, merchantId]);
 
-  const isSystemAdmin = useMemo(
-    () => Boolean(user?.emailVerified && user?.email === 'ssshreya2000@gmail.com'),
-    [user?.email, user?.emailVerified],
+  // Resolve admin doc status cleanly without hardcoding developer emails in source
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setHasAdminDoc(false);
+      return;
+    }
+    getDoc(doc(db, 'admins', uid))
+      .then((snap) => setHasAdminDoc(snap.exists()))
+      .catch(() => setHasAdminDoc(false));
+  }, [authReady, uid]);
+
+  // Sync outlet name and profile identity from active Firebase login details
+  useEffect(() => {
+    if (!authReady || !user || !merchant || !merchant.onboardingCompleted) return;
+    const syncKey = `${user.uid}|${user.displayName || ''}|${user.email || ''}`;
+    if (syncedAuthKeyRef.current === syncKey) return;
+    syncedAuthKeyRef.current = syncKey;
+    void syncMerchantAuthIdentity(merchant, user).catch(() => {
+      // Non-blocking background sync
+    });
+  }, [authReady, user, merchant]);
+
+  const outletName = useMemo(() => resolveOutletName(merchant, user), [merchant, user]);
+  const ownerDisplayName = useMemo(() => deriveUserDisplayName(user), [user]);
+
+  const syncOutletFromLogin = useCallback(async () => {
+    if (!merchant || !user) return;
+    const updated = await syncMerchantAuthIdentity(merchant, user, { forceOutletSync: true });
+    showToast(
+      'success',
+      `Outlet name synced to "${updated || outletName}" from your account details.`,
+    );
+  }, [merchant, user, outletName, showToast]);
+
+  const isSystemAdmin = useMemo(() => {
+    if (!user?.emailVerified) return false;
+    if (hasAdminDoc) return true;
+    const configuredAdmins = String(import.meta.env.VITE_SYSTEM_ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    return Boolean(user.email && configuredAdmins.includes(user.email.toLowerCase()));
+  }, [user?.email, user?.emailVerified, hasAdminDoc]);
+
+  const contextValue = useMemo<MerchantContextValue>(
+    () => ({
+      user,
+      authReady,
+      merchant,
+      outletName,
+      ownerDisplayName,
+      syncOutletFromLogin,
+      merchantLoading,
+      isSystemAdmin,
+      customers,
+      deals,
+      payments,
+      reminders,
+      notifications,
+      promises,
+      members,
+      auditLogs,
+      activeNav,
+      setActiveNav,
+      selectedDealId,
+      setSelectedDealId,
+      selectedCustomerId,
+      setSelectedCustomerId,
+      toast,
+      showToast,
+      theme,
+      toggleTheme,
+    }),
+    [
+      user,
+      authReady,
+      merchant,
+      outletName,
+      ownerDisplayName,
+      syncOutletFromLogin,
+      merchantLoading,
+      isSystemAdmin,
+      customers,
+      deals,
+      payments,
+      reminders,
+      notifications,
+      promises,
+      members,
+      auditLogs,
+      activeNav,
+      selectedDealId,
+      selectedCustomerId,
+      toast,
+      showToast,
+      theme,
+      toggleTheme,
+    ],
   );
 
   return (
-    <MerchantContext.Provider
-      value={{
-        user,
-        authReady,
-        merchant,
-        merchantLoading,
-        isSystemAdmin,
-        customers,
-        deals,
-        payments,
-        reminders,
-        notifications,
-        promises,
-        members,
-        auditLogs,
-        activeNav,
-        setActiveNav,
-        selectedDealId,
-        setSelectedDealId,
-        selectedCustomerId,
-        setSelectedCustomerId,
-        toast,
-        showToast,
-      }}
-    >
+    <MerchantContext.Provider value={contextValue}>
       {children}
     </MerchantContext.Provider>
   );

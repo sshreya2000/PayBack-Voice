@@ -231,6 +231,48 @@ export interface AuditLog {
   createdAt?: unknown;
 }
 
+export type WorkflowStepType =
+  | 'PAYMENT_ADVANCE'
+  | 'PAYMENT_BALANCE'
+  | 'DELIVERY_HANDOVER'
+  | 'FOLLOW_UP'
+  | 'OTHER';
+
+export type WorkflowStepStatus = 'PENDING' | 'SCHEDULED' | 'NOTIFIED' | 'COMPLETED' | 'CANCELLED';
+
+export interface ExtractedWorkflowStep {
+  stepType: WorkflowStepType;
+  title: string;
+  itemSummary: string;
+  scheduledDate: string | null;
+  scheduledTime: string | null;
+  amountRupees: number | null;
+  notes: string | null;
+}
+
+export interface DealWorkflowStepRecord {
+  id: string;
+  merchantId: string;
+  ownerUid: string;
+  dealId: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  stepOrder: number;
+  stepType: WorkflowStepType;
+  title: string;
+  itemSummary: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  amountPaise: number;
+  status: WorkflowStepStatus;
+  linkedReminderId: string;
+  notes: string;
+  completedAt: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ExtractedDealResult {
   customerName: string | null;
   customerPhone: string | null;
@@ -245,6 +287,7 @@ export interface ExtractedDealResult {
   paymentDueDate: string | null;
   paymentTerms: string | null;
   additionalPromises: string | null;
+  workflowSteps?: ExtractedWorkflowStep[];
   language: string;
   originalTranscript: string;
   confidence: number;
@@ -265,17 +308,39 @@ export interface VoiceJobResponse {
 
 export interface AgentPendingAction {
   id: string;
-  type: 'PREPARE_PAYMENT_LINK' | 'PREPARE_REMINDER' | 'UPDATE_PROMISE';
+  type:
+    | 'PREPARE_PAYMENT_LINK'
+    | 'PREPARE_REMINDER'
+    | 'UPDATE_PROMISE'
+    | 'PREPARE_WORKFLOW_STEP'
+    | 'PREPARE_DEAL_DRAFT'
+    | 'PREPARE_DEAL_UPDATE';
   title: string;
   description: string;
   dealId?: string;
   customerId?: string;
   customerName: string;
+  customerPhone?: string;
+  productName?: string;
+  quantity?: number;
+  quotedRupees?: number;
+  agreedRupees?: number;
+  discountRupees?: number;
+  advanceMentionedRupees?: number;
+  paymentDueDate?: string;
+  paymentTerms?: string;
+  nextStatus?: DealStatus;
   amountRupees?: number;
   scheduledFor?: string;
+  scheduledTime?: string;
+  stepType?: WorkflowStepType;
+  workflowTitle?: string;
+  itemSummary?: string;
+  notes?: string;
   messagePreview?: string;
   promiseText?: string;
   promisedDate?: string;
+  guardrailWarnings?: string[];
 }
 
 export interface AgentToolTrace {

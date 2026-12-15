@@ -1,12 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { Bell, CheckCircle2, Mic, PhoneCall, Play, RefreshCw, Send, XCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bell, CheckCircle2, Clock, Mic, PhoneCall, Play, Plus, RefreshCw, Save, Send, X, XCircle } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { getTodayIsoInTimezone } from '../lib/date';
 import { apiFetch } from '../lib/firebase';
-import { formatDateShort, formatINR, rupeesToPaise } from '../lib/money';
+import { formatDateShort, formatINR } from '../lib/money';
+import { executeApprovedAgentAction } from '../services/agentActions';
 import {
   appendAuditLog,
-  createPaymentLinkRecord,
-  createPromiseRecord,
   createReminderRecord,
   logNotificationEvent,
   updateReminderRecord,
@@ -41,8 +41,15 @@ const TEMPLATES = [
   },
 ];
 
+function formatScheduledLabel(scheduledFor: string): string {
+  const raw = (scheduledFor || '').trim();
+  const datePart = formatDateShort(raw.slice(0, 10));
+  const timeMatch = /^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ](\d{2}:\d{2})/.exec(raw);
+  return timeMatch ? `${datePart} · ${timeMatch[1]}` : datePart;
+}
+
 export const RemindersView: React.FC = () => {
-  const { merchant, deals, customers, payments, reminders, showToast } = useMerchant();
+  const { merchant, outletName, deals, customers, payments, reminders, showToast } = useMerchant();
 
   const eligibleDeals = useMemo(
     () =>
@@ -57,10 +64,16 @@ export const RemindersView: React.FC = () => {
   const [dealId, setDealId] = useState('');
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [scheduledFor, setScheduledFor] = useState(() => new Date().toISOString().slice(0, 10));
+  const [scheduledTime, setScheduledTime] = useState('');
   const [customMessage, setCustomMessage] = useState('');
   const [creating, setCreating] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [runningTick, setRunningTick] = useState(false);
+  const [autoScheduleEnabled, setAutoScheduleEnabled] = useState(true);
+  const [daysBeforeDue, setDaysBeforeDue] = useState(2);
+  const [scheduledTimes, setScheduledTimes] = useState<string[]>(['10:00', '18:00']);
+  const [customTimeInput, setCustomTimeInput] = useState('15:00');
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const [buyerInput, setBuyerInput] = useState('');
   const [negotiating, setNegotiating] = useState(false);
   const [callingBuyer, setCallingBuyer] = useState(false);
@@ -69,6 +82,105 @@ export const RemindersView: React.FC = () => {
   const [negActions, setNegActions] = useState<AgentPendingAction[]>([]);
   const [approvedNegIds, setApprovedNegIds] = useState<Record<string, boolean>>({});
   const [listeningMic, setListeningMic] = useState(false);
+
+  useEffect(() => {
+    if (!merchant) return;
+    apiFetch('/api/v1/reminders/schedule-config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (!cfg) return;
+        setAutoScheduleEnabled(cfg.enabled !== false);
+        if (typeof cfg.daysBeforeDue === 'number') setDaysBeforeDue(cfg.daysBeforeDue);
+        if (Array.isArray(cfg.scheduledTimes) && cfg.scheduledTimes.length > 0) {
+          setScheduledTimes(cfg.scheduledTimes);
+        }
+      })
+      .catch(() => {
+        // Keep safe defaults
+      });
+  }, [merchant?.id]);
+
+  const dealsNearingDueCount = useMemo(() => {
+    const tz = merchant?.timezone || 'Asia/Kolkata';
+    const todayIso = getTodayIsoInTimezone(tz);
+    const [ty, tm, td] = todayIso.split('-').map(Number);
+    const todayUtc = Date.UTC(ty, tm - 1, td);
+    return eligibleDeals.filter((d) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((d.paymentDueDate || '').trim());
+      if (!m) return false;
+      const dueUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const diff = Math.round((dueUtc - todayUtc) / 86_400_000);
+      return diff >= 0 && diff <= daysBeforeDue;
+    }).length;
+  }, [eligibleDeals, daysBeforeDue, merchant?.timezone]);
+
+  const persistAutoScheduleConfig = async (
+    nextCfg: { enabled: boolean; daysBeforeDue: number; scheduledTimes: string[] },
+    silentToast = false,
+  ) => {
+    if (nextCfg.scheduledTimes.length === 0) {
+      showToast('error', 'Add at least one scheduled time.');
+      return;
+    }
+    setSavingSchedule(true);
+    try {
+      const res = await apiFetch('/api/v1/reminders/schedule-config', {
+        method: 'PUT',
+        body: JSON.stringify(nextCfg),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save schedule.');
+      setScheduledTimes(data.scheduledTimes || nextCfg.scheduledTimes);
+      if (!silentToast) {
+        const syncedInfo = data.synced
+          ? ` (${data.synced.createdCount} scheduled, ${data.synced.removedCount} removed)`
+          : '';
+        showToast(
+          'success',
+          `Auto-reminder schedule updated: last ${data.daysBeforeDue} day(s) at ${(data.scheduledTimes || nextCfg.scheduledTimes).join(', ')}${syncedInfo}.`,
+        );
+      }
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to save reminder schedule.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const removeScheduledTime = (timeStr: string) => {
+    if (scheduledTimes.length <= 1) {
+      showToast('info', 'Keep at least one scheduled time slot.');
+      return;
+    }
+    const nextTimes = scheduledTimes.filter((t) => t !== timeStr);
+    setScheduledTimes(nextTimes);
+    void persistAutoScheduleConfig(
+      { enabled: autoScheduleEnabled, daysBeforeDue, scheduledTimes: nextTimes },
+      true,
+    );
+  };
+
+  const handleAddCustomTime = () => {
+    if (!/^\d{2}:\d{2}$/.test(customTimeInput)) return;
+    if (scheduledTimes.includes(customTimeInput)) {
+      showToast('info', `${customTimeInput} is already in your scheduled times.`);
+      return;
+    }
+    const nextTimes = [...scheduledTimes, customTimeInput].sort().slice(0, 8);
+    setScheduledTimes(nextTimes);
+    void persistAutoScheduleConfig(
+      { enabled: autoScheduleEnabled, daysBeforeDue, scheduledTimes: nextTimes },
+      true,
+    );
+  };
+
+  const handleSaveAutoSchedule = async () => {
+    await persistAutoScheduleConfig({
+      enabled: autoScheduleEnabled,
+      daysBeforeDue,
+      scheduledTimes,
+    });
+  };
 
   const chosenDeal = eligibleDeals.find((d) => d.id === dealId) || eligibleDeals[0] || null;
   const chosenTemplate = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
@@ -86,7 +198,7 @@ export const RemindersView: React.FC = () => {
         chosenDeal.customerName,
         chosenDeal.productName,
         formatINR(chosenDeal.outstandingPaise),
-        merchant?.storeName || 'Our Store',
+        outletName,
       )
     : '';
   const generatedPreview = chosenDeal
@@ -125,20 +237,25 @@ export const RemindersView: React.FC = () => {
   const handleSchedule = async (e: React.FormEvent, sendImmediately = false) => {
     e.preventDefault();
     if (!merchant || !chosenDeal) return;
+    const effectiveScheduledFor =
+      !sendImmediately && scheduledTime ? `${scheduledFor}T${scheduledTime}` : scheduledFor;
     setCreating(true);
     try {
       const reminderId = await createReminderRecord(merchant.id, {
         deal: chosenDeal,
         templateName: chosenTemplate.id,
         messagePreview: generatedPreview,
-        scheduledFor,
+        scheduledFor: effectiveScheduledFor,
         status: 'SCHEDULED',
       });
       setCustomMessage('');
       if (sendImmediately) {
         await triggerBackendReminderSend(reminderId, chosenDeal.customerName);
       } else {
-        showToast('success', `Scheduled reminder for ${chosenDeal.customerName} on ${scheduledFor}.`);
+        showToast(
+          'success',
+          `Scheduled reminder for ${chosenDeal.customerName} on ${formatScheduledLabel(effectiveScheduledFor)}.`,
+        );
       }
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to schedule reminder.');
@@ -319,7 +436,7 @@ export const RemindersView: React.FC = () => {
           languageHint: chosenDeal.language === 'Hindi' || chosenDeal.language === 'Kannada' ? chosenDeal.language : 'English',
           history: negotiationLog.slice(-8),
           dealContext: {
-            storeName: merchant.storeName,
+            storeName: outletName,
             customerId: chosenDeal.customerId,
             customerName: chosenDeal.customerName,
             productName: chosenDeal.productName,
@@ -386,41 +503,15 @@ export const RemindersView: React.FC = () => {
   const handleApproveNegotiationAction = async (action: AgentPendingAction) => {
     if (!merchant || !chosenDeal) return;
     try {
-      if (action.type === 'UPDATE_PROMISE' && action.customerId) {
-        await createPromiseRecord(merchant.id, {
-          customerId: action.customerId,
-          dealId: chosenDeal.id,
-          customerName: action.customerName,
-          promiseText: action.promiseText || action.description,
-          promisedDate: action.promisedDate || '',
-          promisedAmountPaise: rupeesToPaise(action.amountRupees || 0),
-          source: 'AI_AGENT',
-        });
-        showToast('success', `Saved buyer promise for ${action.promisedDate || 'follow-up'}.`);
-      } else if (action.type === 'PREPARE_PAYMENT_LINK' && action.amountRupees) {
-        const amountPaise = rupeesToPaise(action.amountRupees);
-        const res = await apiFetch('/api/v1/payments/links', {
-          method: 'POST',
-          body: JSON.stringify({
-            dealId: chosenDeal.id,
-            customerName: chosenDeal.customerName,
-            customerPhone: chosenDeal.customerPhone,
-            amountPaise,
-            description: `${chosenDeal.productName} — ${merchant.storeName}`,
-          }),
-        });
-        const linkData = await res.json();
-        if (!res.ok) throw new Error(linkData.error || 'Failed to create Razorpay link.');
-        await createPaymentLinkRecord(merchant.id, {
-          deal: chosenDeal,
-          amountPaise,
-          provider: linkData.provider,
-          paymentLinkId: linkData.paymentLinkId,
-          paymentLinkUrl: linkData.paymentLinkUrl,
-          expiresAt: linkData.expiresAt,
-        });
-        showToast('success', `Created payment link ${linkData.paymentLinkId} from negotiation.`);
-      }
+      const msg = await executeApprovedAgentAction({
+        action,
+        merchant,
+        outletName,
+        deals,
+        customers,
+        fallbackDeal: chosenDeal,
+      });
+      showToast('success', msg);
       setApprovedNegIds((prev) => ({ ...prev, [action.id]: true }));
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Action approval failed.');
@@ -431,9 +522,9 @@ export const RemindersView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">Reminder Engine</h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Reminders</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Timezone-aware ({merchant?.timezone}) · Quiet hours {merchant?.quietHoursStart}–{merchant?.quietHoursEnd} · Rechecks balance & opt-out before sending
+            {merchant?.timezone} · Quiet hours {merchant?.quietHoursStart}–{merchant?.quietHoursEnd}
           </p>
         </div>
 
@@ -444,8 +535,127 @@ export const RemindersView: React.FC = () => {
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
         >
           <Play className="w-3.5 h-3.5" />
-          <span>{runningTick ? 'Processing Outbox...' : 'Run Scheduler Tick'}</span>
+          <span>{runningTick ? 'Sending...' : 'Send Due Reminders'}</span>
         </button>
+      </div>
+
+      {/* Automatic Due-Date Reminder Schedule (Last N Days + Scheduled Time List) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#0F766E]" />
+              <span>Automatic Due-Date WhatsApp Reminders</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Automatically dispatches reminders as payment due date nears (last {daysBeforeDue} day{daysBeforeDue === 1 ? '' : 's'}) at your selected times below.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={autoScheduleEnabled}
+              onChange={(e) => {
+                const nextEnabled = e.target.checked;
+                setAutoScheduleEnabled(nextEnabled);
+                void persistAutoScheduleConfig({
+                  enabled: nextEnabled,
+                  daysBeforeDue,
+                  scheduledTimes,
+                });
+              }}
+              className="rounded border-slate-300 text-[#0F766E]"
+            />
+            <span>Auto-Send Enabled</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Reminder Window Before Due Date
+            </label>
+            <select
+              value={daysBeforeDue}
+              onChange={(e) => {
+                const nextDays = Number(e.target.value);
+                setDaysBeforeDue(nextDays);
+                void persistAutoScheduleConfig({
+                  enabled: autoScheduleEnabled,
+                  daysBeforeDue: nextDays,
+                  scheduledTimes,
+                });
+              }}
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              <option value={0}>Due Date Only (0 days before)</option>
+              <option value={1}>Last 1 Day + Due Date</option>
+              <option value={2}>Last 2 Days + Due Date (Recommended)</option>
+              <option value={3}>Last 3 Days + Due Date</option>
+              <option value={5}>Last 5 Days + Due Date</option>
+            </select>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {dealsNearingDueCount} unpaid deal(s) currently within {daysBeforeDue} day(s) of due date.
+            </p>
+          </div>
+
+          <div className="md:col-span-2 space-y-2.5">
+            <label className="block text-xs font-medium text-slate-600">
+              Scheduled Time Slots ({merchant?.timezone || 'Asia/Kolkata'})
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="time"
+                value={customTimeInput}
+                onChange={(e) => setCustomTimeInput(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomTime}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Time</span>
+              </button>
+              <div className="flex flex-wrap gap-1.5">
+                {scheduledTimes.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-mono bg-teal-50 text-teal-900 border border-teal-200 rounded-full"
+                  >
+                    {t}
+                    {scheduledTimes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeScheduledTime(t)}
+                        className="text-teal-700 hover:text-red-700 cursor-pointer"
+                        title={`Remove ${t}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <p className="text-[11px] text-slate-500">
+            Background worker checks every 60s (and respects quiet hours {merchant?.quietHoursStart}–{merchant?.quietHoursEnd}).
+          </p>
+          <button
+            type="button"
+            disabled={savingSchedule}
+            onClick={() => void handleSaveAutoSchedule()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-50 rounded-lg cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingSchedule ? 'Saving...' : 'Save Auto-Schedule'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Create Reminder Form */}
@@ -457,7 +667,7 @@ export const RemindersView: React.FC = () => {
           <p className="text-xs text-slate-500">No active unpaid deals available for reminders.</p>
         ) : (
           <form onSubmit={handleSchedule} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Deal & Customer</label>
                 <select
@@ -498,6 +708,21 @@ export const RemindersView: React.FC = () => {
                   onChange={(e) => setScheduledFor(e.target.value)}
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Scheduled Time (Optional)</label>
+                <select
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="">Anytime (When Due)</option>
+                  {scheduledTimes.map((t) => (
+                    <option key={t} value={t}>
+                      {t} (Selected Slot)
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -674,22 +899,32 @@ export const RemindersView: React.FC = () => {
           <div className="p-10 text-center text-xs text-slate-500">No reminders scheduled yet.</div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {reminders.map((r) => (
+            {reminders.map((r) => {
+              const isAutoDueReminder =
+                r.id.startsWith('auto_') ||
+                r.templateName === 'DUE_TODAY_AUTO' ||
+                r.templateName === 'DUE_SOON_AUTO';
+              return (
               <div key={r.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-semibold text-slate-900 text-sm">{r.customerName}</span>
                     <span className="text-slate-400">·</span>
-                    <span className="font-mono text-slate-600">{formatDateShort(r.scheduledFor)}</span>
+                    <span className="font-mono text-slate-600">{formatScheduledLabel(r.scheduledFor)}</span>
                     <span className="text-slate-400">·</span>
                     <StatusLabel status={r.status} />
+                    {isAutoDueReminder && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono bg-teal-50 text-teal-800 border border-teal-200 rounded">
+                        Auto Due-Date
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">{r.messagePreview}</p>
                   {r.lastError && <p className="text-xs text-red-700">{r.lastError}</p>}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {['PENDING_APPROVAL', 'SCHEDULED', 'FAILED'].includes(r.status) && merchant && (
+                  {!isAutoDueReminder && ['PENDING_APPROVAL', 'SCHEDULED', 'FAILED'].includes(r.status) && merchant && (
                     <button
                       type="button"
                       disabled={sendingId === r.id}
@@ -728,6 +963,7 @@ export const RemindersView: React.FC = () => {
                       onClick={() =>
                         void updateReminderRecord(merchant.id, r.id, {
                           status: 'SCHEDULED',
+                          retryCount: 0,
                           lastError: '',
                         })
                       }
@@ -751,7 +987,8 @@ export const RemindersView: React.FC = () => {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

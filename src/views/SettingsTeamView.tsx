@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Save, Trash2, UserPlus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { RefreshCw, Save, Trash2, UserPlus } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { setCustomOutletOverride } from '../lib/identity';
 import {
   inviteMerchantMember,
   removeMerchantMember,
@@ -11,11 +12,11 @@ import type { BusinessCategory } from '../types/domain';
 import { StatusLabel } from '../components/StatusLabel';
 
 export const SettingsView: React.FC = () => {
-  const { merchant, showToast } = useMerchant();
+  const { user, merchant, outletName, syncOutletFromLogin, showToast } = useMerchant();
 
-  const [storeName, setStoreName] = useState(merchant?.storeName || '');
+  const [storeName, setStoreName] = useState(outletName || '');
   const [businessCategory, setBusinessCategory] = useState<BusinessCategory>(
-    merchant?.businessCategory || 'FURNITURE',
+    merchant?.businessCategory || 'RETAIL',
   );
   const [phone, setPhone] = useState(merchant?.phone || '');
   const [city, setCity] = useState(merchant?.city || '');
@@ -28,13 +29,30 @@ export const SettingsView: React.FC = () => {
   const [autoReminders, setAutoReminders] = useState(merchant?.autoRemindersEnabled ?? true);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!merchant) return;
+    setStoreName(merchant.storeName || outletName);
+    setBusinessCategory(merchant.businessCategory || 'RETAIL');
+    setPhone(merchant.phone || '');
+    setCity(merchant.city || '');
+    setTimezone(merchant.timezone || 'Asia/Kolkata');
+    setQuietHoursStart(merchant.quietHoursStart || '21:00');
+    setQuietHoursEnd(merchant.quietHoursEnd || '09:00');
+    setWhatsappEnabled(merchant.whatsappNotificationsEnabled ?? true);
+    setAutoReminders(merchant.autoRemindersEnabled ?? true);
+  }, [merchant, outletName]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!merchant) return;
     setSaving(true);
     try {
+      const cleanedStoreName = storeName.trim();
+      if (user?.uid) {
+        setCustomOutletOverride(user.uid, true);
+      }
       await updateMerchantSettings(merchant.id, {
-        storeName,
+        storeName: cleanedStoreName,
         businessCategory,
         phone,
         city,
@@ -55,16 +73,26 @@ export const SettingsView: React.FC = () => {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900">Merchant Settings</h1>
+        <h1 className="font-display text-2xl font-bold text-slate-900">Settings</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Store identity, timezone, quiet hours, and provider preferences
+          Outlet identity, timezone, quiet hours, and notification preferences
         </p>
       </div>
 
       <form onSubmit={handleSave} className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Store Name</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-slate-700">Outlet / Store Name</label>
+              <button
+                type="button"
+                onClick={() => void syncOutletFromLogin()}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Sync from Login</span>
+              </button>
+            </div>
             <input
               required
               value={storeName}
@@ -151,7 +179,7 @@ export const SettingsView: React.FC = () => {
               onChange={(e) => setWhatsappEnabled(e.target.checked)}
               className="rounded border-slate-300 text-[#0F766E]"
             />
-            <span>Enable WhatsApp notification dispatch (Mock provider in local mode)</span>
+            <span>Enable outbound WhatsApp notification dispatch</span>
           </label>
           <label className="flex items-center gap-3 text-sm text-slate-700 cursor-pointer">
             <input
@@ -208,9 +236,9 @@ export const TeamView: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900">Employee & RBAC Management</h1>
+        <h1 className="font-display text-2xl font-bold text-slate-900">Team & Permissions</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Manage store staff roles (MERCHANT_OWNER vs MERCHANT_EMPLOYEE) and restricted financial approval permissions
+          Manage staff access roles and deal approval permissions
         </p>
       </div>
 
@@ -225,7 +253,7 @@ export const TeamView: React.FC = () => {
             required
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            placeholder="e.g., Kiran Desai"
+            placeholder="Staff member full name"
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
           />
         </div>
@@ -236,7 +264,7 @@ export const TeamView: React.FC = () => {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="kiran@store.in"
+            placeholder="member@yourstore.com"
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
           />
         </div>

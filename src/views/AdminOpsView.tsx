@@ -58,12 +58,10 @@ export const AdminOpsView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">
-            Operations, Provider Registry & Audit Trail
-          </h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Operations & Activity</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Env-driven Provider Architecture · Startup config validation · Immutable audit log
-            {isSystemAdmin ? ' · System Admin Access Verified' : ''}
+            Connected services, system status, and workspace audit trail
+            {isSystemAdmin ? ' · Admin access' : ''}
           </p>
         </div>
         <button
@@ -72,105 +70,78 @@ export const AdminOpsView: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingHealth ? 'animate-spin' : ''}`} />
-          <span>Refresh Health</span>
+          <span>Refresh Status</span>
         </button>
       </div>
 
-      {/* Active 4-Provider Snapshot */}
+      {/* Active Integrations */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">PaymentProvider</p>
+          <p className="text-xs text-slate-500">Payments</p>
           <p className="font-mono text-sm font-bold text-slate-900 mt-1">
             {health?.providers.payment || 'MOCK_RAZORPAY'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
             {health?.providers.isPaymentMock
-              ? 'Sandbox only (never real verified)'
+              ? 'Sandbox mode'
               : health?.providers.payment === 'UPI_DIRECT'
-                ? 'Free NPCI UPI Direct (₹0 fee)'
-                : 'Live HMAC verified'}
+                ? 'NPCI UPI Direct'
+                : 'Live webhook verification'}
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">NotificationProvider</p>
+          <p className="text-xs text-slate-500">Messaging</p>
           <p className="font-mono text-sm font-bold text-slate-900 mt-1">
             {health?.providers.notification || 'WHATSAPP_LINK'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
             {health?.providers.notification === 'WHATSAPP_LINK'
-              ? 'Free wa.me click-to-chat (No Meta API)'
+              ? 'Click-to-chat links'
               : health?.providers.isNotificationMock
-                ? 'Local outbox log (offline)'
-                : 'Free/Live external delivery'}
+                ? 'Local outbox'
+                : 'Connected delivery'}
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">AIProvider (Google Cloud)</p>
+          <p className="text-xs text-slate-500">Voice & AI</p>
           <p className="font-mono text-sm font-bold text-teal-800 mt-1">
             {health?.providers.ai || 'GEMINI'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
-            {health?.stats.activeVoiceJobs ?? 0} voice jobs processed
+            {health?.stats.activeVoiceJobs ?? 0} voice jobs handled
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">StorageProvider</p>
+          <p className="text-xs text-slate-500">Audio Storage</p>
           <p className="font-mono text-sm font-bold text-slate-900 mt-1">
             {health?.providers.storage || 'LOCAL_FS'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
             {health?.providers.storage === 'GCS'
-              ? 'Google Cloud Storage (ADC)'
-              : `${health?.stats.storedVoiceRecordings ?? 0} saved · Set GCS_BUCKET_NAME for GCP`}
+              ? 'Google Cloud Storage'
+              : `${health?.stats.storedVoiceRecordings ?? 0} local recordings`}
           </p>
         </div>
       </div>
 
       {health?.validation && health.validation.warnings.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-1">
-          <p className="font-semibold">Startup Provider Configuration Notices</p>
+          <p className="font-semibold">Configuration Notices</p>
           {health.validation.warnings.map((w, idx) => (
             <p key={idx}>• {w}</p>
           ))}
         </div>
       )}
 
-      {/* Monorepo Deliverables Reference */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="flex items-center gap-2 mb-3">
-          <ShieldCheck className="w-4 h-4 text-teal-700" />
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Production Monorepo Services Included
-          </h2>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-            <p className="font-semibold text-slate-900">Spring Boot 3.x Backend</p>
-            <p className="text-slate-600 mt-1 leading-relaxed">
-              Located in <span className="font-mono">/backend</span> — Java 21, Flyway PostgreSQL schema (`NUMERIC(14,2)`), `@Version` optimistic locking, Razorpay/Mock `PaymentProvider`, HMAC webhook verifier, and JUnit 5 tests.
-            </p>
-          </div>
-          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-            <p className="font-semibold text-slate-900">Python Google ADK Agent</p>
-            <p className="text-slate-600 mt-1 leading-relaxed">
-              Located in <span className="font-mono">/ai-agent</span> — Python 3.12 ADK orchestrator with restricted merchant tools calling authenticated Spring Boot APIs, approval gates, and prompt-injection tests.
-            </p>
-          </div>
-          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-            <p className="font-semibold text-slate-900">Docker & Cloud Run</p>
-            <p className="text-slate-600 mt-1 leading-relaxed">
-              Located in <span className="font-mono">/docker-compose.yml</span> and <span className="font-mono">/docs</span> — Local Postgres + Backend + ADK + Frontend stack plus cost-controlled Google Cloud Run deployment guide.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Immutable Audit Trail */}
+      {/* Activity Log */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Immutable Audit Log ({filteredLogs.length})
-          </h2>
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-teal-700" />
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Activity Log ({filteredLogs.length})
+            </h2>
+          </div>
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
             {(
               ['ALL', 'DEAL', 'PAYMENT', 'WEBHOOK', 'REMINDER', 'AGENT_TOOL', 'OUTBOX', 'AUTH'] as const

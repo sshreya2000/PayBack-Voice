@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -11,10 +11,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Mic } from 'lucide-react';
+import { ArrowRight, CalendarClock, Mic } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { getTodayIsoInTimezone } from '../lib/date';
 import { formatDateShort, formatINR, formatTimestamp } from '../lib/money';
+import { workflowsApi } from '../services/apiClient';
 import { seedSampleRetailWorkspace } from '../services/merchantRepo';
+import type { DealWorkflowStepRecord } from '../types/domain';
 import { StatusLabel } from '../components/StatusLabel';
 
 type DateRangeKey = 'today' | '7d' | '30d' | 'month' | 'all' | 'custom';
@@ -34,6 +37,7 @@ function getDateFromTimestamp(ts: unknown): Date | null {
 export const DashboardView: React.FC = () => {
   const {
     merchant,
+    outletName,
     deals,
     payments,
     reminders,
@@ -49,8 +53,32 @@ export const DashboardView: React.FC = () => {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [seeding, setSeeding] = useState(false);
+  const [workflowSteps, setWorkflowSteps] = useState<DealWorkflowStepRecord[]>([]);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    if (!merchant) return;
+    workflowsApi
+      .list()
+      .then((data) => {
+        if (Array.isArray(data.steps)) {
+          setWorkflowSteps(data.steps);
+        }
+      })
+      .catch(() => {
+        // Keep safe empty fallback
+      });
+  }, [merchant?.id]);
+
+  const upcomingFlows = useMemo(
+    () =>
+      workflowSteps
+        .filter((s) => ['PENDING', 'SCHEDULED', 'NOTIFIED'].includes(s.status))
+        .sort((a, b) => (a.scheduledDate || '9999-12-31').localeCompare(b.scheduledDate || '9999-12-31'))
+        .slice(0, 6),
+    [workflowSteps],
+  );
+
+  const todayIso = getTodayIsoInTimezone(merchant?.timezone);
 
   const isWithinRange = (ts: unknown) => {
     if (range === 'all') return true;
@@ -169,10 +197,10 @@ export const DashboardView: React.FC = () => {
           <Mic className="w-7 h-7" />
         </div>
         <h1 className="font-display text-2xl font-bold text-slate-900">
-          Welcome to {merchant?.storeName}
+          Welcome to {outletName}
         </h1>
         <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto leading-relaxed">
-          Your tenant-isolated financial ledger is ready. Record your first verbal deal note or load sample Indian retail records to explore analytics and payment recovery.
+          Your workspace is ready. Record a voice deal or load sample retail records to explore the dashboard.
         </p>
         <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
@@ -189,7 +217,7 @@ export const DashboardView: React.FC = () => {
             onClick={handleLoadSample}
             className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
           >
-            {seeding ? 'Loading Sample Data...' : 'Load Sample Retail Workspace'}
+            {seeding ? 'Loading Sample Data...' : 'Load Sample Data'}
           </button>
         </div>
       </div>
@@ -201,11 +229,10 @@ export const DashboardView: React.FC = () => {
       {/* Header + Date Filters */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">
-            Merchant Recovery Overview
-          </h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Overview</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {merchant?.storeName} · {merchant?.city} · {merchant?.timezone} · All figures derived from verified ledger
+            {outletName}
+            {merchant?.city ? ` · ${merchant.city}` : ''} · {merchant?.timezone}
           </p>
         </div>
 
@@ -283,14 +310,14 @@ export const DashboardView: React.FC = () => {
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">Live Verified Collected</p>
+          <p className="text-xs font-medium text-slate-500">Collected</p>
           <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1.5">
             {formatINR(metrics.liveVerifiedCollectedPaise)}
           </p>
           <p className="text-xs text-slate-500 mt-1.5">
             {metrics.mockSimulatedCollectedPaise > 0
-              ? `+ ${formatINR(metrics.mockSimulatedCollectedPaise)} mock sandbox (unverified)`
-              : 'Real gateway HMAC-verified only'}
+              ? `+ ${formatINR(metrics.mockSimulatedCollectedPaise)} test mode`
+              : 'Gateway-confirmed settlements'}
           </p>
         </div>
 
@@ -312,9 +339,9 @@ export const DashboardView: React.FC = () => {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900">
-                Payment Recovery vs Outstanding (₹)
+                Collection Overview (₹)
               </h2>
-              <p className="text-xs text-slate-500">Verified collections compared to remaining balances by customer</p>
+              <p className="text-xs text-slate-500">Collected vs remaining balance by customer</p>
             </div>
             <div className="flex items-center gap-4 text-xs text-slate-600">
               <span>Teal: Collected</span>
@@ -496,6 +523,59 @@ export const DashboardView: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Scheduled Business Flows Summary */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-[#0F766E]" />
+              <span>Scheduled Business Flows</span>
+            </h2>
+            <p className="text-xs text-slate-500">
+              Upcoming staged handovers, advance receipts, and delivery commitments
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveNav('workflows')}
+            className="text-xs font-medium text-[#0F766E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>Open Business Flows</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {upcomingFlows.length === 0 ? (
+          <p className="text-xs text-slate-500 py-6 text-center">
+            No open scheduled business flows yet. Capture a multi-stage agreement in Voice Capture or add steps in Business Flows.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {upcomingFlows.map((step) => (
+              <button
+                key={step.id}
+                type="button"
+                onClick={() => setActiveNav('workflows')}
+                className="text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-teal-50/40 hover:border-teal-200 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                    {step.stepType.replace(/_/g, ' ')}
+                  </span>
+                  <span className="font-mono text-teal-800">{step.status}</span>
+                </div>
+                <p className="text-sm font-medium text-slate-900 mt-1.5 truncate">{step.title}</p>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {step.customerName}
+                  {step.scheduledDate ? ` · ${formatDateShort(step.scheduledDate)}` : ''}
+                  {step.amountPaise > 0 ? ` · ${formatINR(step.amountPaise)}` : ''}
+                </p>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

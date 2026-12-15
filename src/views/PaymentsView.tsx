@@ -15,6 +15,7 @@ import { useMerchant } from '../context/MerchantContext';
 import { apiFetch } from '../lib/firebase';
 import { formatINR, formatTimestamp, paiseToRupeesString, rupeesToPaise } from '../lib/money';
 import { buildPaymentLinkMessage, buildWhatsAppShareUrl } from '../lib/whatsapp';
+import { paymentsApi } from '../services/apiClient';
 import {
   createPaymentLinkRecord,
   logNotificationEvent,
@@ -45,7 +46,7 @@ interface CreatedLinkShareState {
 }
 
 export const PaymentsView: React.FC = () => {
-  const { merchant, deals, customers, payments, showToast } = useMerchant();
+  const { merchant, outletName, deals, customers, payments, showToast } = useMerchant();
 
   const activeDealsWithBalance = useMemo(
     () =>
@@ -116,18 +117,13 @@ export const PaymentsView: React.FC = () => {
 
     setCreatingLink(true);
     try {
-      const res = await apiFetch('/api/v1/payments/links', {
-        method: 'POST',
-        body: JSON.stringify({
-          dealId: chosenDeal.id,
-          customerName: chosenDeal.customerName,
-          customerPhone: chosenDeal.customerPhone,
-          amountPaise: requestedPaise,
-          description: `${chosenDeal.productName} — ${merchant.storeName}`,
-        }),
+      const data = await paymentsApi.createLink({
+        dealId: chosenDeal.id,
+        customerName: chosenDeal.customerName,
+        customerPhone: chosenDeal.customerPhone,
+        amountPaise: requestedPaise,
+        description: `${chosenDeal.productName} — ${outletName}`,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to generate payment link.');
 
       await createPaymentLinkRecord(merchant.id, {
         deal: chosenDeal,
@@ -353,9 +349,10 @@ export const PaymentsView: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900">Payments & Verified Ledger</h1>
+        <h1 className="font-display text-2xl font-bold text-slate-900">Payments</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Provider-based payment abstraction · Active: <span className="font-mono text-slate-700">{providerStatus.payment}</span> · Mock transactions are strictly tagged as simulated and never treated as real bank-verified settlements
+          Create UPI payment links and track settlements · Gateway:{' '}
+          <span className="font-mono text-slate-700">{providerStatus.payment}</span>
         </p>
       </div>
 
@@ -363,11 +360,11 @@ export const PaymentsView: React.FC = () => {
       <div className="bg-white border border-slate-200 rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
           <h2 className="font-display text-base font-semibold text-slate-900">
-            Generate Approved Payment Link
+            Create Payment Link
           </h2>
           {providerStatus.isPaymentMock && (
             <span className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
-              Sandbox Mode: MockPaymentProvider (No live Razorpay charges)
+              Test Sandbox Active
             </span>
           )}
         </div>
@@ -549,12 +546,12 @@ export const PaymentsView: React.FC = () => {
                       {p.webhookVerified ? (
                         <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
                           <ShieldCheck className="w-3.5 h-3.5" />
-                          Live Gateway Verified
+                          Payment Confirmed
                         </span>
                       ) : p.provider === 'MOCK_RAZORPAY' && p.status === 'PAID' ? (
                         <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
                           <ShieldAlert className="w-3.5 h-3.5" />
-                          Mock Simulated (Not Bank Verified)
+                          Test Settlement
                         </span>
                       ) : p.status === 'FAILED' ? (
                         <span className="text-red-700 font-medium">
@@ -665,7 +662,7 @@ export const PaymentsView: React.FC = () => {
                               onClick={() => void handleSimulateWebhook(p, { replayDuplicate: true })}
                               className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
                             >
-                              Replay Webhook (Idempotency)
+                              Replay Event
                             </button>
                           )}
                           {merchant && (

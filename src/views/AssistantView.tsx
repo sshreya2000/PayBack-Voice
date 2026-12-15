@@ -1,18 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Bot, CheckCircle2, Send, ShieldCheck, Wrench, X } from 'lucide-react';
 import { useMerchant } from '../context/MerchantContext';
+import { getTodayIsoInTimezone } from '../lib/date';
 import { apiFetch } from '../lib/firebase';
-import { rupeesToPaise } from '../lib/money';
-import {
-  appendAuditLog,
-  createPaymentLinkRecord,
-  createPromiseRecord,
-  createReminderRecord,
-} from '../services/merchantRepo';
+import { executeApprovedAgentAction } from '../services/agentActions';
+import { workflowsApi } from '../services/apiClient';
+import { appendAuditLog } from '../services/merchantRepo';
 import type {
   AgentChatResponse,
   AgentPendingAction,
   AgentToolTrace,
+  DealWorkflowStepRecord,
 } from '../types/domain';
 
 interface ChatMessage {
@@ -23,21 +21,42 @@ interface ChatMessage {
   actions?: AgentPendingAction[];
 }
 
-const SUGGESTED_PROMPTS = [
-  'How much money is outstanding right now?',
-  'Find customers who have overdue payments.',
-  'What did Priya promise last time?',
-  'Prepare a polite payment reminder for Arjun Nair.',
-];
-
 export const AssistantView: React.FC = () => {
-  const { merchant, customers, deals, promises, reminders, showToast } = useMerchant();
+  const { merchant, outletName, customers, deals, promises, reminders, showToast } = useMerchant();
+  const [workflows, setWorkflows] = useState<DealWorkflowStepRecord[]>([]);
+
+  useEffect(() => {
+    if (!merchant?.id) return;
+    workflowsApi
+      .list()
+      .then((data) => {
+        if (Array.isArray(data.steps)) setWorkflows(data.steps);
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+  }, [merchant?.id]);
+
+  const suggestedPrompts = useMemo(() => {
+    const overdueCustomer = deals.find((d) => d.status === 'OVERDUE' || d.outstandingPaise > 0)?.customerName;
+    const promiseCustomer = promises[0]?.customerName || customers[0]?.name;
+    return [
+      'How much money is outstanding right now?',
+      'What deliveries or advance payments are due this week?',
+      promiseCustomer
+        ? `What did ${promiseCustomer} promise last time?`
+        : 'Summarize all open customer promises and due dates.',
+      overdueCustomer
+        ? `Prepare a polite payment reminder for ${overdueCustomer}.`
+        : 'Prepare a polite payment reminder for my highest overdue balance.',
+    ];
+  }, [customers, deals, promises]);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'model',
-      text: 'Hello! I am your PayBack Voice Assistant. Ask me about customer history, outstanding balances, overdue deals, or ask me to draft a payment link or reminder for your approval.',
+      text: `Hello! I am your PayBack Voice Assistant for ${outletName}. Ask me about customer history, outstanding balances, overdue deals, or ask me to draft a payment link or reminder for your approval.`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -45,13 +64,12 @@ export const AssistantView: React.FC = () => {
   const [executedActionIds, setExecutedActionIds] = useState<Record<string, 'APPROVED' | 'DISMISSED'>>({});
 
   const buildContextSnapshot = () => {
-    const todayIso = new Intl.DateTimeFormat('en-CA', {
-      timeZone: merchant?.timezone || 'Asia/Kolkata',
-    }).format(new Date());
+    const tz = merchant?.timezone || 'Asia/Kolkata';
+    const todayIso = getTodayIsoInTimezone(tz);
 
     return {
-      storeName: merchant?.storeName || 'Merchant Store',
-      timezone: merchant?.timezone || 'Asia/Kolkata',
+      storeName: outletName,
+      timezone: tz,
       todayIso,
       customers: customers.slice(0, 40).map((c) => ({
         id: c.id,
@@ -93,6 +111,18 @@ export const AssistantView: React.FC = () => {
         scheduledFor: r.scheduledFor,
         status: r.status,
         templateName: r.templateName,
+      })),
+      workflows: workflows.slice(0, 40).map((w) => ({
+        id: w.id,
+        dealId: w.dealId,
+        customerName: w.customerName,
+        stepType: w.stepType,
+        title: w.title,
+        itemSummary: w.itemSummary,
+        scheduledDate: w.scheduledDate,
+        scheduledTime: w.scheduledTime,
+        amountRupees: Math.round((w.amountPaise || 0) / 100),
+        status: w.status,
       })),
     };
   };
@@ -156,57 +186,15 @@ export const AssistantView: React.FC = () => {
   const handleApproveAction = async (action: AgentPendingAction) => {
     if (!merchant) return;
     try {
-      if (action.type === 'PREPARE_PAYMENT_LINK' && action.dealId && action.amountRupees) {
-        const deal = deals.find((d) => d.id === action.dealId);
-        if (!deal) throw new Error('Target deal no longer exists.');
-        const amountPaise = rupeesToPaise(action.amountRupees);
-
-        const res = await apiFetch('/api/v1/payments/links', {
-          method: 'POST',
-          body: JSON.stringify({
-            dealId: deal.id,
-            customerName: deal.customerName,
-            customerPhone: deal.customerPhone,
-            amountPaise,
-            description: `${deal.productName} — ${merchant.storeName}`,
-          }),
-        });
-        const linkData = await res.json();
-        if (!res.ok) throw new Error(linkData.error || 'Failed to create payment link.');
-
-        await createPaymentLinkRecord(merchant.id, {
-          deal,
-          amountPaise,
-          provider: linkData.provider,
-          paymentLinkId: linkData.paymentLinkId,
-          paymentLinkUrl: linkData.paymentLinkUrl,
-          expiresAt: linkData.expiresAt,
-        });
-        showToast('success', `Approved & created payment link ${linkData.paymentLinkId}.`);
-      } else if (action.type === 'PREPARE_REMINDER' && action.dealId) {
-        const deal = deals.find((d) => d.id === action.dealId);
-        if (!deal) throw new Error('Target deal no longer exists.');
-        await createReminderRecord(merchant.id, {
-          deal,
-          templateName: 'AGENT_PREPARED_FOLLOWUP',
-          messagePreview: action.messagePreview || action.description,
-          scheduledFor: action.scheduledFor || new Date().toISOString().slice(0, 10),
-          status: 'SCHEDULED',
-        });
-        showToast('success', `Approved & scheduled reminder for ${deal.customerName}.`);
-      } else if (action.type === 'UPDATE_PROMISE' && action.customerId) {
-        await createPromiseRecord(merchant.id, {
-          customerId: action.customerId,
-          dealId: action.dealId || '',
-          customerName: action.customerName,
-          promiseText: action.promiseText || action.description,
-          promisedDate: action.promisedDate || '',
-          promisedAmountPaise: rupeesToPaise(action.amountRupees || 0),
-          source: 'AI_AGENT',
-        });
-        showToast('success', `Recorded customer promise for ${action.customerName}.`);
-      }
-
+      const successMsg = await executeApprovedAgentAction({
+        action,
+        merchant,
+        outletName,
+        deals,
+        customers,
+        onWorkflowsUpdated: setWorkflows,
+      });
+      showToast('success', successMsg);
       setExecutedActionIds((prev) => ({ ...prev, [action.id]: 'APPROVED' }));
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to execute approved action.');
@@ -217,20 +205,20 @@ export const AssistantView: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">AI Merchant Assistant</h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Assistant</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gemini tool-calling agent · Strictly tenant-scoped · Financial actions always require merchant click-approval
+            Ask about balances, overdue deals, schedules, or draft updates for your approval
           </p>
         </div>
         <div className="inline-flex items-center gap-1.5 text-xs text-teal-800 font-medium">
           <ShieldCheck className="w-4 h-4 text-teal-700" />
-          <span>7 Restricted Tools Active</span>
+          <span>Approval Gated</span>
         </div>
       </div>
 
       {/* Quick Prompts */}
       <div className="flex flex-wrap gap-2">
-        {SUGGESTED_PROMPTS.map((q) => (
+        {suggestedPrompts.map((q) => (
           <button
             key={q}
             type="button"
@@ -261,7 +249,7 @@ export const AssistantView: React.FC = () => {
                 {msg.role === 'model' && (
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 mb-1">
                     <Bot className="w-3.5 h-3.5" />
-                    <span>PayBack Voice Agent</span>
+                    <span>PayBack Assistant</span>
                   </div>
                 )}
                 <p className="whitespace-pre-wrap">{msg.text}</p>
@@ -271,7 +259,7 @@ export const AssistantView: React.FC = () => {
                   <div className="mt-3 pt-3 border-t border-slate-200 space-y-1.5">
                     <p className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
                       <Wrench className="w-3 h-3" />
-                      <span>Verified Tool Execution Trace</span>
+                      <span>Lookups & Actions</span>
                     </p>
                     {msg.tools.map((t, idx) => (
                       <div key={idx} className="text-xs font-mono text-slate-600">
@@ -294,9 +282,14 @@ export const AssistantView: React.FC = () => {
                       >
                         <div className="space-y-0.5">
                           <p className="text-xs font-semibold text-amber-800">
-                            Merchant Approval Required · {act.title}
+                            Confirm Action · {act.title}
                           </p>
                           <p className="text-xs text-slate-600">{act.description}</p>
+                          {act.guardrailWarnings && act.guardrailWarnings.length > 0 && (
+                            <p className="text-[11px] text-amber-700 mt-1">
+                              Policy note: {act.guardrailWarnings.join(' · ')}
+                            </p>
+                          )}
                           {act.messagePreview && (
                             <p className="text-xs text-slate-500 italic mt-1">&ldquo;{act.messagePreview}&rdquo;</p>
                           )}

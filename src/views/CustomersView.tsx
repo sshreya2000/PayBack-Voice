@@ -171,9 +171,9 @@ export const CustomersView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">Customer Memory</h1>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Customers</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Structured purchase history, verified balances, promises, and communication logs
+            Purchase history, balances, commitments, and follow-up preferences
           </p>
         </div>
 
@@ -213,7 +213,7 @@ export const CustomersView: React.FC = () => {
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-3 text-right">Deals</th>
-                    <th className="py-3 px-3 text-right">Verified Paid</th>
+                    <th className="py-3 px-3 text-right">Paid</th>
                     <th className="py-3 px-4 text-right">Outstanding</th>
                   </tr>
                 </thead>
@@ -296,7 +296,7 @@ export const CustomersView: React.FC = () => {
                 </p>
               </div>
               <div>
-                <p className="text-xs text-slate-500">Verified Paid</p>
+                <p className="text-xs text-slate-500">Paid</p>
                 <p className="font-mono text-base font-bold text-emerald-700 tabular-nums mt-0.5">
                   {formatINR(selectedCustomer.totalPaidPaise)}
                 </p>
@@ -312,7 +312,7 @@ export const CustomersView: React.FC = () => {
             {/* Promises Memory */}
             <div>
               <h3 className="text-xs font-semibold text-slate-700 mb-2">
-                Recorded Customer Promises ({custPromises.length})
+                Commitments ({custPromises.length})
               </h3>
               {custPromises.length === 0 ? (
                 <p className="text-xs text-slate-500">No promises recorded yet.</p>
@@ -457,7 +457,7 @@ export const CustomersView: React.FC = () => {
                   <input
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 98450 00000"
+                    placeholder="+91 XXXXX XXXXX"
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>

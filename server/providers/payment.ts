@@ -4,6 +4,7 @@ export type SimulatedOutcome = 'PAID' | 'PENDING' | 'FAILED';
 
 export interface CreatePaymentLinkRequest {
   merchantId: string;
+  merchantName?: string;
   dealId: string;
   customerName: string;
   customerPhone: string;
@@ -138,12 +139,12 @@ export class UpiDirectPaymentProvider implements PaymentProvider {
   private readonly merchantName: string;
   private readonly secret: string;
 
-  constructor(merchantVpa: string, merchantName = 'PayBack Voice Store', secret?: string) {
+  constructor(merchantVpa: string, merchantName = 'PayBack Voice', secret?: string) {
     if (!merchantVpa.trim() || !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/.test(merchantVpa.trim())) {
       throw new Error('UpiDirectPaymentProvider requires a valid MERCHANT_UPI_ID (e.g. store@okaxis).');
     }
     this.merchantVpa = merchantVpa.trim();
-    this.merchantName = merchantName.trim().slice(0, 80) || 'PayBack Voice Store';
+    this.merchantName = merchantName.trim().slice(0, 80) || 'PayBack Voice';
     this.secret = secret?.trim() || getWebhookSecret();
   }
 
@@ -156,7 +157,7 @@ export class UpiDirectPaymentProvider implements PaymentProvider {
     const amountRupees = (req.amountPaise / 100).toFixed(2);
     const params = new URLSearchParams({
       pa: this.merchantVpa,
-      pn: this.merchantName,
+      pn: (req.merchantName || this.merchantName).trim().slice(0, 80),
       am: amountRupees,
       cu: 'INR',
       tn: req.description.slice(0, 60),
